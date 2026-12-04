@@ -2,7 +2,7 @@
 
 记录 ROS 2、机器视觉与机器人仿真实践，也分享 Python、算法学习笔记和日常随笔。
 
-基于 **Jekyll + GitHub Pages** 构建的个人博客，包含文章归档、项目展示、算法题解和按章节阅读的教程。日常使用 **Markdown 写正文、YAML 管配置**，构建后发布为静态网页。
+基于 **Jekyll + GitHub Pages** 构建的个人博客，包含文章归档、项目展示和按章节阅读的教程。日常使用 **Markdown 写正文、YAML 管配置**，构建后发布为静态网页。
 
 [访问博客](https://vovl773.github.io/) · [教程栏目维护指南](docs/tutorials.md)
 
@@ -13,7 +13,6 @@
 | 首页 | `/` | 个人介绍、可切换头图、最新文章、精选项目与文章分类 |
 | 文章 | `/posts/` | 学习笔记、教程和随笔，支持标签筛选与客户端分页 |
 | 项目 | `/projects/` | 项目简介、技术栈、封面与 GitHub 源码链接 |
-| 算法 | `/algorithm/` | 按题目组织的题解，以及独立的算法见解页面 |
 | 教程 | `/tutorials/` | 按课程与章节组织的系统教程，支持连续阅读 |
 | 关于 | `/about/` | 个人介绍 |
 
@@ -21,7 +20,7 @@
 
 - 明暗主题切换，记住主题和首页 Banner 的选择。
 - 博客主布局的站内页面支持退场与错峰渐入过渡，并遵循系统“减少动态效果”设置。
-- 文章与题解提供本页小节目录；教程使用独立的章节导航和阅读布局。
+- 文章提供本页小节目录；教程使用独立的章节导航和阅读布局。
 - Markdown 代码块支持语法高亮，教程页提供代码复制按钮。
 - 文章中的 Mermaid 图表按需加载，随明暗主题重新渲染。
 - 文章评论接入 Giscus，RSS 订阅地址为 `/feed.xml`。
@@ -43,18 +42,15 @@ Markdown 文件负责正文，YAML 配置站点信息、课程和分组。Jekyll
 ├── _data/tutorials.yml         # 课程信息、封面文字与章节分组
 ├── _posts/                     # 按日期发布的博客文章
 ├── _projects/                  # 项目介绍
-├── _problems/                  # 算法题解
-├── _insights/                  # 算法见解
 ├── _tutorials/                 # 教程正文，一章一个 Markdown 文件
 │   ├── machine-vision/         # ROS 2 机器视觉实战
 │   └── ROS2-bash/              # ROS2基础、ROS2实战、巡游小车实战
-├── _layouts/                   # 首页、文章、项目、题解与教程模板
+├── _layouts/                   # 首页、文章、项目与教程模板
 ├── _includes/                  # 导航、页脚、评论等公共片段
 ├── assets/
 │   ├── css/                    # 全站样式与教程样式
 │   ├── js/                     # 主题、筛选、转场和教程交互
 │   └── images/                 # 封面、正文插图与站点图片
-├── algorithm/                  # 算法栏目入口
 ├── tutorials/index.html        # 全部课程入口
 ├── docs/tutorials.md           # 教程栏目维护说明
 ├── scripts/import-machine-vision.py  # 从原项目导入机器视觉教程
@@ -128,21 +124,6 @@ github: "https://github.com/VoVL773/Machine_vision-_color_sorting_system"
 
 记录环境、安装步骤与使用示例。
 ```
-
-### 算法题解与见解
-
-题解放在 `_problems/`，例如 `001-two-sum.md`：
-
-```yaml
----
-title: "两数之和"
-difficulty: 简单
-desc: 用哈希表记录已经遍历的数字。
-tags: [数组, 哈希表]
----
-```
-
-后面接题目、思路和代码。算法见解放在 `_insights/`，使用 `title`、`date`、`tags` 等信息描述文章。集合中的文件会自动套用各自布局。
 
 ## 教程栏目
 
@@ -230,7 +211,6 @@ python3 scripts/import-machine-vision.py "/你的项目路径/Machine_vision_col
 | 网站域名与子路径 | `_config.yml` 的 `url`、`baseurl` |
 | B 站主页入口 | `_config.yml` 的 `bilibili_url`，留空时隐藏 |
 | 博客顶部导航 | `_includes/header.html` |
-| 算法栏目导航 | `_includes/algorithm-header.html` |
 | 页脚与社交链接 | `_includes/footer.html` |
 | Giscus 评论仓库与分类 | `_includes/comments.html` |
 | 头像、图标和背景图 | `assets/images/icon&blanner/` |

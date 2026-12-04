@@ -37,18 +37,12 @@ plugins: []
 
 # ===== 自定义集合(Collections)=====
 # 和 _posts 机制一样:往对应目录丢 .md 文件,Jekyll 自动收集。
-# 题解目录 → _problems/   见解目录 → _insights/   项目目录 → _projects/
+# 项目目录 → _projects/
 # (目录前的下划线是 Jekyll 集合约定,和 _posts 一样)
 collections:
   tutorials:
     output: true
     permalink: /tutorials/:path/
-  problems:
-    output: true
-    permalink: /algorithm/problem/:name/
-  insights:
-    output: true
-    permalink: /algorithm/insights/:name/
   projects:
     output: true
     permalink: /projects/:name/
@@ -70,16 +64,6 @@ defaults:
       type: "pages"      # 仅对页面(index/about/archive/tags)生效
     values:
       layout: "page"
-  - scope:
-      path: ""
-      type: "problems"   # 题解集合自动套用 problem 布局
-    values:
-      layout: "problem"
-  - scope:
-      path: ""
-      type: "insights"   # 见解集合自动套用 insight 布局
-    values:
-      layout: "insight"
   - scope:
       path: ""
       type: "projects"   # 项目集合自动套用 project 布局

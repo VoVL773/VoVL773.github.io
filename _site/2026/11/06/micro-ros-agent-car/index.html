@@ -1,0 +1,1315 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- 站点图标(Favicon) -->
+  <link rel="icon" type="image/png" href="/assets/images/icon&blanner/favicon.png">
+  <link rel="shortcut icon" href="/assets/images/icon&blanner/favicon.png">
+  <title>
+    小车不装 ROS 2，也能进 ROS 2：micro-ROS Agent 连接实战 – VoVL的博客
+  </title>
+
+  <!-- ===== 防闪烁脚本(必须内联在 head 早期、CSS 之前)=====
+       作用:在浏览器首次绘制页面前,根据已保存的偏好设置暗色主题。
+       为什么必须内联:外链 JS 会延迟加载,会先闪一下白色再变暗;
+       内联同步脚本在首次绘制前执行,所以不会闪。 -->
+  <script>
+    (function () {
+      var saved = localStorage.getItem('theme');
+      var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+      if (saved === 'dark' || (saved === null && prefersDark)) {
+        document.documentElement.setAttribute('data-theme', 'dark');
+      }
+    })();
+  </script>
+
+  <!-- ===== Banner 预设图列表(由 Jekyll 处理 relative_url,兼容 baseurl)===== -->
+  <script>
+    // 预设图路径用 relative_url 处理,项目站点(baseurl 非空)时也能正确加载。
+    // theme.js 会从 window.bannerPresets 读取列表进行循环切换。
+    window.bannerPresets = [
+      '/assets/images/icon&blanner/0.jpg',
+      '/assets/images/icon&blanner/1.jpg',
+      '/assets/images/icon&blanner/2.jpg'
+    ];
+  </script>
+
+  <link rel="alternate" type="application/rss+xml" title="VoVL的博客" href="/feed.xml">
+
+  <link rel="stylesheet" href="/assets/css/main.css?v=1796389877">
+  
+</head>
+<body>
+  <header class="site-header">
+  <div class="site-header-inner">
+    <a class="site-title" href="/">VoVL的博客</a>
+
+    <nav class="site-nav">
+      <a href="/">首页</a>
+      <a href="/projects/">项目</a>
+      <a href="/tutorials/">教程</a>
+      <a href="/posts/">文章</a>
+      <a href="/about/">关于</a>
+    </nav>
+
+    <!-- 主题切换 + Banner 切换 -->
+    <div class="header-actions">
+      <button id="banner-toggle" class="banner-toggle" aria-label="切换 Banner 图片" title="切换 Banner 图片" type="button">
+        <img src="/assets/images/icons/banner.png" alt="切换 Banner">
+      </button>
+      <button id="theme-toggle" class="theme-toggle" aria-label="切换主题" type="button">
+        <img src="/assets/images/icons/moon.png" alt="切换主题">
+      </button>
+    </div>
+  </div>
+</header>
+
+
+  <main class="site-main">
+    <div class="post-layout">
+  <article class="post">
+    <header class="post-header">
+      <h1 class="post-title">小车不装 ROS 2，也能进 ROS 2：micro-ROS Agent 连接实战</h1>
+      <time class="post-date">2026-11-06</time>
+    </header>
+
+    <div class="post-content">
+      <p>先还原一个很常见的现场：USB 线插好，<code class="language-plaintext highlighter-rouge">micro_ros_agent</code> 启动，日志刷得飞快，结果 <code class="language-plaintext highlighter-rouge">ros2 node list</code> 一片空白。于是开始怀疑驱动、怀疑波特率、怀疑 ROS 2 装坏了。</p>
+
+<p>大多数时候，问题不在 Agent，而在链路的另一头：<strong>MCU 上没有跑 micro-ROS 固件，或者跑了但没连上 Agent。</strong> Agent 不是串口驱动，它更像一家翻译公司——公司开着门，客户得自己带着材料上门。</p>
+
+<p>这篇文章就把这条链路从头到尾接一遍：Agent 到底在翻译什么、串口和 Wi-Fi 怎么选、固件怎么写、<code class="language-plaintext highlighter-rouge">cmd_vel</code> 怎么变成 PWM，以及 <code class="language-plaintext highlighter-rouge">ros2 node list</code> 为空时到底该查哪。</p>
+
+<blockquote>
+  <p><strong>名字先对齐</strong>：本文说的 ROSAgent，指可执行文件 <code class="language-plaintext highlighter-rouge">micro_ros_agent</code>，官方名称是 <strong>micro-ROS Agent</strong>。它不是 ROS 1 的 <code class="language-plaintext highlighter-rouge">rosbridge_server</code>，也不是把 MCU 变成 Linux 的模拟器。它做的事情只有一件：在 XRCE-DDS 和 DDS 之间做代理。</p>
+</blockquote>
+
+<p>本文按 <strong>ROS 2 Jazzy + ESP32</strong> 编写，串口和 Wi-Fi 两条路都会走一遍。轮距、轮径、引脚是示例值，抄代码前先改成你车上的实际参数。</p>
+
+<p><img src="/assets/images/2026_11_06/micro-ros-agent-cover.png" alt="micro-ROS Agent 把 MCU 的 XRCE-DDS 翻译成 DDS" /></p>
+
+<h2 id="1-先把三个角色摆清楚">1. 先把三个角色摆清楚</h2>
+
+<p>很多教程一上来就让你敲 Agent 命令，但没讲清楚谁在跟谁说话。先把角色分开，后面排错会轻松很多。</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>角色</th>
+      <th>跑在哪</th>
+      <th>负责什么</th>
+      <th>不负责什么</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>micro-ROS 客户端库</td>
+      <td>小车 MCU</td>
+      <td>用 <code class="language-plaintext highlighter-rouge">rclc</code> 建节点、话题、定时器，把数据序列化成 XRCE 帧</td>
+      <td>不跑 DDS，不做 DDS 服务发现</td>
+    </tr>
+    <tr>
+      <td>传输层</td>
+      <td>串口 / Wi-Fi / 以太网</td>
+      <td>搬运 XRCE 二进制帧</td>
+      <td>不理解话题，也不保证业务语义</td>
+    </tr>
+    <tr>
+      <td>micro-ROS Agent</td>
+      <td>PC / 树莓派</td>
+      <td>维持 XRCE 会话，在 DDS 里代 MCU 创建实体，转发数据</td>
+      <td>不控制电机，不懂你的业务</td>
+    </tr>
+    <tr>
+      <td>ROS 2 节点</td>
+      <td>PC</td>
+      <td><code class="language-plaintext highlighter-rouge">teleop</code>、RViz、Nav2 正常收发话题</td>
+      <td>不直接和 MCU 说话</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>打个比方：MCU 是<strong>只懂方言的驻外办事员</strong>，Agent 是<strong>翻译兼代办</strong>。办事员说“我要开一个收件窗口，名字叫 <code class="language-plaintext highlighter-rouge">cmd_vel</code>”，Agent 就在 DDS 大厅里替他挂一块牌子；之后所有信件由 Agent 转交。办事员不需要会说 DDS，但它得先开口。</p>
+
+<p>这里有一个关键点，理解了它，很多现象就顺了：</p>
+
+<blockquote>
+  <p><strong>Agent 不生产数据，它只代理实体。</strong> MCU 不连上来，Agent 再正常，ROS 2 这边也什么都看不到。</p>
+</blockquote>
+
+<p>所以 <code class="language-plaintext highlighter-rouge">ros2 node list</code> 不是“Agent 是否启动”的检查，而是“MCU 是否已经在 DDS 里注册了节点”的检查。</p>
+
+<h2 id="2-一条-twist-消息到底怎么走">2. 一条 Twist 消息到底怎么走</h2>
+
+<p>把上面的角色连起来，一条控制指令的完整路径是这样的：</p>
+
+<pre><code class="language-mermaid">flowchart LR
+    subgraph CAR["小车"]
+      APP["应用逻辑&lt;br&gt;电机 / 编码器 / 电池"]
+      RCLC["rclc + rmw_microxrcedds"]
+      XRCE["XRCE-DDS Client"]
+      APP --&gt; RCLC --&gt; XRCE
+    end
+    XRCE -- "UART 115200&lt;br&gt;或 UDP 8888" --&gt; AGENT["micro-ROS Agent&lt;br&gt;PC / 树莓派"]
+    AGENT -- "DDS" --&gt; ROS["ROS 2 节点&lt;br&gt;teleop / RViz / Nav2"]
+</code></pre>
+
+<p>具体一点，以键盘控制为例：</p>
+
+<ol>
+  <li>MCU 上电，<code class="language-plaintext highlighter-rouge">rclc_support_init()</code> 向 Agent 发起 XRCE 会话。</li>
+  <li><code class="language-plaintext highlighter-rouge">rclc_node_init_default()</code> 创建节点 <code class="language-plaintext highlighter-rouge">car_base</code>，命名空间是 <code class="language-plaintext highlighter-rouge">car</code>。</li>
+  <li><code class="language-plaintext highlighter-rouge">rclc_publisher_init_default()</code> 创建 <code class="language-plaintext highlighter-rouge">/car/odom</code> 的发布者，<code class="language-plaintext highlighter-rouge">rclc_subscription_init_default()</code> 创建 <code class="language-plaintext highlighter-rouge">/car/cmd_vel</code> 的订阅者。</li>
+  <li>Agent 收到这些“创建实体”的请求，在 DDS 里代建对应的 DataWriter / DataReader。此时 <code class="language-plaintext highlighter-rouge">ros2 node list</code> 才会出现 <code class="language-plaintext highlighter-rouge">/car/car_base</code>。</li>
+  <li><code class="language-plaintext highlighter-rouge">teleop_twist_keyboard</code> 往 <code class="language-plaintext highlighter-rouge">/car/cmd_vel</code> 发一条 <code class="language-plaintext highlighter-rouge">Twist</code>，DDS 把它交给 Agent，Agent 再序列化成 XRCE 帧，从串口或 UDP 发给 MCU。</li>
+  <li>MCU 的订阅回调执行，把线速度和角速度拆成左右轮目标；定时器再把里程计发回 <code class="language-plaintext highlighter-rouge">/car/odom</code>。</li>
+</ol>
+
+<p>注意第 4 步：<strong>话题不是 Agent 配置文件里写死的，是 MCU 启动时动态创建的。</strong> 这也是为什么“Agent 起来了但什么都没发生”特别常见——Agent 只是在等，等 MCU 来注册。</p>
+
+<h3 id="串口还是-wi-fi">串口还是 Wi-Fi？</h3>
+
+<table>
+  <thead>
+    <tr>
+      <th>维度</th>
+      <th>串口（UART/USB）</th>
+      <th>Wi-Fi（UDP）</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>连接方式</td>
+      <td>USB 线，点对点</td>
+      <td>同一局域网</td>
+    </tr>
+    <tr>
+      <td>理论带宽</td>
+      <td>115200 8N1 约 11.5 KB/s</td>
+      <td>高得多，但共享信道</td>
+    </tr>
+    <tr>
+      <td>延迟与抖动</td>
+      <td>低且稳定</td>
+      <td>受信号、信道、省电策略影响</td>
+    </tr>
+    <tr>
+      <td>适合场景</td>
+      <td>台架调试、短距离、固定线缆</td>
+      <td>小车跑动、远程调试</td>
+    </tr>
+    <tr>
+      <td>常见坑</td>
+      <td>占用烧录口、权限、被串口监视器抢占</td>
+      <td>IP 写错、防火墙、AP 隔离、Wi-Fi 省电</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>一个实用建议：<strong>台架上先用串口把链路跑通，再换 Wi-Fi 跑车。</strong> 串口排除了网络变量，出问题时更容易判断是固件还是网络。等 <code class="language-plaintext highlighter-rouge">cmd_vel</code> 和 <code class="language-plaintext highlighter-rouge">odom</code> 都正常了，再切 Wi-Fi，心里有底。</p>
+
+<h2 id="3-接线和权限先排除低级错误">3. 接线和权限：先排除低级错误</h2>
+
+<h3 id="31-串口方案">3.1 串口方案</h3>
+
+<p>把板子插上，先确认系统到底认出了什么：</p>
+
+<div class="language-bash highlighter-rouge"><div class="highlight"><pre class="highlight"><code>lsusb
+<span class="nb">ls</span> <span class="nt">-l</span> /dev/ttyUSB<span class="k">*</span> /dev/ttyACM<span class="k">*</span> 2&gt;/dev/null
+<span class="nb">ls</span> <span class="nt">-l</span> /dev/serial/by-id/ 2&gt;/dev/null
+dmesg | <span class="nb">tail</span> <span class="nt">-20</span>
+</code></pre></div></div>
+
+<ul>
+  <li><code class="language-plaintext highlighter-rouge">ttyUSB0</code> 通常是 CH340、CP210x 这类 USB 转串口芯片；</li>
+  <li><code class="language-plaintext highlighter-rouge">ttyACM0</code> 通常是 ESP32-S3、RP2040 等原生 USB CDC；</li>
+  <li><code class="language-plaintext highlighter-rouge">/dev/serial/by-id/</code> 下的名字带芯片序列号，比 <code class="language-plaintext highlighter-rouge">ttyUSB0</code> 稳定，建议在启动脚本里用它。</li>
+</ul>
+
+<p>如果 Agent 报 <code class="language-plaintext highlighter-rouge">Permission denied</code>，把当前用户加进 <code class="language-plaintext highlighter-rouge">dialout</code> 组：</p>
+
+<div class="language-bash highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="nb">sudo </span>usermod <span class="nt">-aG</span> dialout <span class="nv">$USER</span>
+</code></pre></div></div>
+
+<p>这条命令<strong>注销重登后才生效</strong>。不想重登，可以在当前终端临时执行：</p>
+
+<div class="language-bash highlighter-rouge"><div class="highlight"><pre class="highlight"><code>newgrp dialout
+</code></pre></div></div>
+
+<p>如果报 <code class="language-plaintext highlighter-rouge">Device or resource busy</code>，先看谁占着串口：</p>
+
+<div class="language-bash highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="nb">sudo </span>lsof /dev/ttyUSB0
+</code></pre></div></div>
+
+<p>最常见的是 Arduino 的串口监视器还开着。<strong>烧录和 Agent 不能同时占用同一个串口</strong>：烧录前先停 Agent，烧完再启动 Agent。</p>
+
+<p>有些 Ubuntu 上 <code class="language-plaintext highlighter-rouge">brltty</code> 会误抓 CH340/CP210x，表现为设备刚插上就被抢走。可以先确认：</p>
+
+<div class="language-bash highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="nb">sudo </span>dmesg | <span class="nb">grep</span> <span class="nt">-i</span> brltty
+</code></pre></div></div>
+
+<p>如果确实是它，再考虑停掉对应的 udev 服务。这个服务是给盲文显示器用的，别在不清楚影响的情况下随手卸载。</p>
+
+<h3 id="32-wi-fi-方案">3.2 Wi-Fi 方案</h3>
+
+<p>先拿到 PC 在局域网里的地址：</p>
+
+<div class="language-bash highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="nb">hostname</span> <span class="nt">-I</span>
+ip <span class="nt">-4</span> addr show
+</code></pre></div></div>
+
+<p>然后把 ESP32 要连的 Agent 地址填成这个地址，<strong>不要填 <code class="language-plaintext highlighter-rouge">127.0.0.1</code></strong>。<code class="language-plaintext highlighter-rouge">127.0.0.1</code> 在 ESP32 上指的是 ESP32 自己，不是你的电脑。</p>
+
+<p>确认两边在同一个网段：</p>
+
+<div class="language-bash highlighter-rouge"><div class="highlight"><pre class="highlight"><code>ping <span class="nt">-c</span> 3 &lt;ESP32_IP&gt;
+</code></pre></div></div>
+
+<p>如果 PC 开了防火墙，放行 Agent 的 UDP 端口：</p>
+
+<div class="language-bash highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="nb">sudo </span>ufw allow 8888/udp
+</code></pre></div></div>
+
+<p>几个容易被忽略的点：</p>
+
+<ul>
+  <li>ESP32 大多数型号只支持 <strong>2.4 GHz</strong>，连不上 5 GHz 的 SSID；</li>
+  <li>路由器的“AP 隔离 / 访客网络”会让同一 Wi-Fi 下的设备互相不可见；</li>
+  <li>公司或校园网可能禁止设备间 UDP 通信，台架上最好用自己的路由器；</li>
+  <li>如果 MCU 固件里写死了 Agent IP，给 PC 配 DHCP 保留地址，别让它明天换个 IP。</li>
+</ul>
+
+<h2 id="4-主机侧把-agent-跑起来">4. 主机侧：把 Agent 跑起来</h2>
+
+<p>Agent 的安装方式主要有三种：Docker、源码编译，以及某些发行版提供的二进制包。下面按“最省事”到“最可控”排。</p>
+
+<h3 id="41-docker依赖最干净">4.1 Docker：依赖最干净</h3>
+
+<p>官方镜像的标签跟 ROS 2 发行版对应，Jazzy 用 <code class="language-plaintext highlighter-rouge">microros/micro-ros-agent:jazzy</code>。</p>
+
+<p>串口方式：</p>
+
+<div class="language-bash highlighter-rouge"><div class="highlight"><pre class="highlight"><code>docker run <span class="nt">-it</span> <span class="nt">--rm</span> <span class="se">\</span>
+  <span class="nt">--net</span><span class="o">=</span>host <span class="se">\</span>
+  <span class="nt">--device</span><span class="o">=</span>/dev/ttyUSB0 <span class="se">\</span>
+  <span class="nt">-e</span> <span class="nv">ROS_DOMAIN_ID</span><span class="o">=</span>0 <span class="se">\</span>
+  microros/micro-ros-agent:jazzy <span class="se">\</span>
+  serial <span class="nt">--dev</span> /dev/ttyUSB0 <span class="nt">-b</span> 115200 <span class="nt">-v6</span>
+</code></pre></div></div>
+
+<p>Wi-Fi / UDP 方式：</p>
+
+<div class="language-bash highlighter-rouge"><div class="highlight"><pre class="highlight"><code>docker run <span class="nt">-it</span> <span class="nt">--rm</span> <span class="se">\</span>
+  <span class="nt">--net</span><span class="o">=</span>host <span class="se">\</span>
+  <span class="nt">-e</span> <span class="nv">ROS_DOMAIN_ID</span><span class="o">=</span>0 <span class="se">\</span>
+  microros/micro-ros-agent:jazzy <span class="se">\</span>
+  udp4 <span class="nt">--port</span> 8888 <span class="nt">-v6</span>
+</code></pre></div></div>
+
+<p>参数逐个解释：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>参数</th>
+      <th>作用</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">--net=host</code></td>
+      <td>共享宿主机网络，DDS 发现和 UDP 收包都最省事</td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">--device=/dev/ttyUSB0</code></td>
+      <td>只把需要的串口暴露给容器，比 <code class="language-plaintext highlighter-rouge">--privileged</code> 克制</td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">-e ROS_DOMAIN_ID=0</code></td>
+      <td>和宿主机上的 ROS 2 命令保持一致</td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">-v6</code></td>
+      <td>最高级别日志，排错时用；日常可以降到 <code class="language-plaintext highlighter-rouge">-v4</code></td>
+    </tr>
+  </tbody>
+</table>
+
+<p>如果串口是 <code class="language-plaintext highlighter-rouge">ttyACM0</code>，把两处 <code class="language-plaintext highlighter-rouge">ttyUSB0</code> 都换掉。<code class="language-plaintext highlighter-rouge">--device</code> 只暴露一个设备，容器里看到的路径和宿主机一致。</p>
+
+<p>如果你平时用 <code class="language-plaintext highlighter-rouge">export ROS_DOMAIN_ID=42</code> 把话题隔离开，Agent 进程也必须在同一个 domain。Docker 方案用 <code class="language-plaintext highlighter-rouge">-e ROS_DOMAIN_ID=42</code>，源码方案在启动前 <code class="language-plaintext highlighter-rouge">export ROS_DOMAIN_ID=42</code>；两边不一致时，<code class="language-plaintext highlighter-rouge">ros2 node list</code> 就是空的。</p>
+
+<h3 id="42-源码编译需要改代码或查问题时用">4.2 源码编译：需要改代码或查问题时用</h3>
+
+<p>先确认源里有没有现成的包，有就省事：</p>
+
+<div class="language-bash highlighter-rouge"><div class="highlight"><pre class="highlight"><code>apt-cache policy ros-<span class="nv">$ROS_DISTRO</span><span class="nt">-micro-ros-agent</span>
+</code></pre></div></div>
+
+<p>没有的话，从源码编：</p>
+
+<div class="language-bash highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="nb">mkdir</span> <span class="nt">-p</span> ~/microros_ws/src
+<span class="nb">cd</span> ~/microros_ws/src
+git clone <span class="nt">-b</span> jazzy https://github.com/micro-ROS/micro-ROS-Agent.git
+
+<span class="nb">cd</span> ~/microros_ws
+rosdep <span class="nb">install</span> <span class="nt">--from-paths</span> src <span class="nt">--ignore-src</span> <span class="nt">-y</span>
+colcon build <span class="nt">--packages-select</span> micro_ros_agent <span class="nt">--cmake-args</span> <span class="nt">-DCMAKE_BUILD_TYPE</span><span class="o">=</span>Release
+
+<span class="nb">source install</span>/setup.bash
+ros2 run micro_ros_agent micro_ros_agent udp4 <span class="nt">--port</span> 8888 <span class="nt">-v6</span>
+</code></pre></div></div>
+
+<p>第一次编译会连带构建 Fast DDS 等依赖，时间比较长，别在跑到一半时以为卡死了。<code class="language-plaintext highlighter-rouge">-b jazzy</code> 要和你的 ROS 2 发行版对应；Humble 就换成 <code class="language-plaintext highlighter-rouge">humble</code>。</p>
+
+<p>官方也提供 snap 包，但串口场景有已知问题，本文不展开。串口优先 Docker 或源码。</p>
+
+<h3 id="43-agent-的常用参数">4.3 Agent 的常用参数</h3>
+
+<table>
+  <thead>
+    <tr>
+      <th>场景</th>
+      <th>命令</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>串口</td>
+      <td><code class="language-plaintext highlighter-rouge">micro_ros_agent serial --dev /dev/ttyUSB0 -b 115200</code></td>
+    </tr>
+    <tr>
+      <td>UDP IPv4</td>
+      <td><code class="language-plaintext highlighter-rouge">micro_ros_agent udp4 --port 8888</code></td>
+    </tr>
+    <tr>
+      <td>TCP IPv4</td>
+      <td><code class="language-plaintext highlighter-rouge">micro_ros_agent tcp4 --port 2018</code></td>
+    </tr>
+    <tr>
+      <td>提高日志级别</td>
+      <td>追加 <code class="language-plaintext highlighter-rouge">-v6</code></td>
+    </tr>
+    <tr>
+      <td>查看全部参数</td>
+      <td><code class="language-plaintext highlighter-rouge">micro_ros_agent --help</code></td>
+    </tr>
+  </tbody>
+</table>
+
+<p>有一个细节值得单独说：<strong><code class="language-plaintext highlighter-rouge">-b</code> 必须和固件里的串口波特率一致。</strong> <code class="language-plaintext highlighter-rouge">micro_ros_arduino</code> 的默认串口传输在库内部把波特率写成了 <code class="language-plaintext highlighter-rouge">115200</code>，所以 Agent 这边也写 <code class="language-plaintext highlighter-rouge">115200</code>。想把波特率提到 921600，不是改 Agent 的 <code class="language-plaintext highlighter-rouge">-b</code> 就行，还得改固件的传输实现；否则两边对不上，日志里只会看到一堆乱码或超时。</p>
+
+<h2 id="5-单片机侧先让-agent-看见心跳">5. 单片机侧：先让 Agent 看见心跳</h2>
+
+<p>不要一上来就写电机 PID。先让 ROS 2 看见一个话题，确认链路通了，再往上叠控制。这样出问题时，你知道该查通信还是查电机。</p>
+
+<h3 id="51-arduino-环境准备">5.1 Arduino 环境准备</h3>
+
+<ol>
+  <li>在 Arduino IDE 里装好 ESP32 的开发板支持；</li>
+  <li>在库管理器里安装 <code class="language-plaintext highlighter-rouge">micro_ros_arduino</code>，版本尽量和上位机的 ROS 2 发行版对齐（库的 <code class="language-plaintext highlighter-rouge">library.properties</code> 里会带 <code class="language-plaintext highlighter-rouge">jazzy</code>、<code class="language-plaintext highlighter-rouge">humble</code> 之类的后缀）；</li>
+  <li>选择对应的开发板型号和串口；</li>
+  <li>如果编译报 <code class="language-plaintext highlighter-rouge">Sketch too big</code>，换一个更大的 APP 分区方案；</li>
+  <li>串口方案下，烧录完先关掉串口监视器，再把串口交给 Agent。</li>
+</ol>
+
+<h3 id="52-最小心跳固件">5.2 最小心跳固件</h3>
+
+<p>下面这段只做一件事：创建一个节点，每秒发布一次 <code class="language-plaintext highlighter-rouge">/car/heartbeat</code>。它不碰电机，适合用来验证 Agent、传输和命名空间。</p>
+
+<div class="language-cpp highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="cp">#include</span> <span class="cpf">&lt;micro_ros_arduino.h&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;rcl/rcl.h&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;rclc/rclc.h&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;rclc/executor.h&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;std_msgs/msg/int32.h&gt;</span><span class="cp">
+</span>
+<span class="n">rcl_publisher_t</span> <span class="n">heartbeat_pub</span><span class="p">;</span>
+<span class="n">rclc_support_t</span> <span class="n">support</span><span class="p">;</span>
+<span class="n">rcl_allocator_t</span> <span class="n">allocator</span><span class="p">;</span>
+<span class="n">rcl_node_t</span> <span class="n">node</span><span class="p">;</span>
+<span class="n">rcl_timer_t</span> <span class="n">timer</span><span class="p">;</span>
+<span class="n">rclc_executor_t</span> <span class="n">executor</span><span class="p">;</span>
+<span class="n">std_msgs__msg__Int32</span> <span class="n">heartbeat_msg</span><span class="p">;</span>
+
+<span class="cp">#define RCCHECK(fn) do { \
+  rcl_ret_t rc = (fn); \
+  if (rc != RCL_RET_OK) { error_loop(); } \
+} while (0)
+</span>
+<span class="kt">void</span> <span class="nf">error_loop</span><span class="p">()</span> <span class="p">{</span>
+  <span class="k">while</span> <span class="p">(</span><span class="nb">true</span><span class="p">)</span> <span class="p">{</span>
+    <span class="n">digitalWrite</span><span class="p">(</span><span class="n">LED_BUILTIN</span><span class="p">,</span> <span class="o">!</span><span class="n">digitalRead</span><span class="p">(</span><span class="n">LED_BUILTIN</span><span class="p">));</span>
+    <span class="n">delay</span><span class="p">(</span><span class="mi">100</span><span class="p">);</span>
+  <span class="p">}</span>
+<span class="p">}</span>
+
+<span class="kt">void</span> <span class="nf">timer_callback</span><span class="p">(</span><span class="n">rcl_timer_t</span> <span class="o">*</span> <span class="n">timer</span><span class="p">,</span> <span class="kt">int64_t</span> <span class="n">last_call_time</span><span class="p">)</span> <span class="p">{</span>
+  <span class="p">(</span><span class="kt">void</span><span class="p">)</span> <span class="n">last_call_time</span><span class="p">;</span>
+  <span class="k">if</span> <span class="p">(</span><span class="n">timer</span> <span class="o">==</span> <span class="nb">nullptr</span><span class="p">)</span> <span class="k">return</span><span class="p">;</span>
+  <span class="n">heartbeat_msg</span><span class="p">.</span><span class="n">data</span><span class="o">++</span><span class="p">;</span>
+  <span class="n">rcl_publish</span><span class="p">(</span><span class="o">&amp;</span><span class="n">heartbeat_pub</span><span class="p">,</span> <span class="o">&amp;</span><span class="n">heartbeat_msg</span><span class="p">,</span> <span class="nb">nullptr</span><span class="p">);</span>
+<span class="p">}</span>
+
+<span class="kt">void</span> <span class="nf">setup</span><span class="p">()</span> <span class="p">{</span>
+  <span class="c1">// Wi-Fi 方案下 Serial 可以留作调试；串口方案下这几行要删掉</span>
+  <span class="n">Serial</span><span class="p">.</span><span class="n">begin</span><span class="p">(</span><span class="mi">115200</span><span class="p">);</span>
+  <span class="n">Serial</span><span class="p">.</span><span class="n">println</span><span class="p">(</span><span class="s">"Wi-Fi connecting..."</span><span class="p">);</span>
+
+  <span class="c1">// Wi-Fi：SSID、密码、上位机 IP、Agent UDP 端口</span>
+  <span class="kt">char</span> <span class="n">ssid</span><span class="p">[]</span> <span class="o">=</span> <span class="s">"YOUR_WIFI"</span><span class="p">;</span>
+  <span class="kt">char</span> <span class="n">pass</span><span class="p">[]</span> <span class="o">=</span> <span class="s">"YOUR_PASS"</span><span class="p">;</span>
+  <span class="kt">char</span> <span class="n">agent_ip</span><span class="p">[]</span> <span class="o">=</span> <span class="s">"192.168.1.100"</span><span class="p">;</span>
+  <span class="n">set_microros_wifi_transports</span><span class="p">(</span><span class="n">ssid</span><span class="p">,</span> <span class="n">pass</span><span class="p">,</span> <span class="n">agent_ip</span><span class="p">,</span> <span class="mi">8888</span><span class="p">);</span>
+
+  <span class="c1">// 串口方案改成下面这一行（默认 115200）：</span>
+  <span class="c1">// set_microros_transports();</span>
+
+  <span class="n">Serial</span><span class="p">.</span><span class="n">print</span><span class="p">(</span><span class="s">"ESP32 IP: "</span><span class="p">);</span>
+  <span class="n">Serial</span><span class="p">.</span><span class="n">println</span><span class="p">(</span><span class="n">WiFi</span><span class="p">.</span><span class="n">localIP</span><span class="p">());</span>
+
+  <span class="n">pinMode</span><span class="p">(</span><span class="n">LED_BUILTIN</span><span class="p">,</span> <span class="n">OUTPUT</span><span class="p">);</span>
+
+  <span class="n">allocator</span> <span class="o">=</span> <span class="n">rcl_get_default_allocator</span><span class="p">();</span>
+  <span class="n">RCCHECK</span><span class="p">(</span><span class="n">rclc_support_init</span><span class="p">(</span><span class="o">&amp;</span><span class="n">support</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="nb">nullptr</span><span class="p">,</span> <span class="o">&amp;</span><span class="n">allocator</span><span class="p">));</span>
+  <span class="n">RCCHECK</span><span class="p">(</span><span class="n">rclc_node_init_default</span><span class="p">(</span><span class="o">&amp;</span><span class="n">node</span><span class="p">,</span> <span class="s">"car_base"</span><span class="p">,</span> <span class="s">"car"</span><span class="p">,</span> <span class="o">&amp;</span><span class="n">support</span><span class="p">));</span>
+
+  <span class="n">RCCHECK</span><span class="p">(</span><span class="n">rclc_publisher_init_default</span><span class="p">(</span>
+    <span class="o">&amp;</span><span class="n">heartbeat_pub</span><span class="p">,</span> <span class="o">&amp;</span><span class="n">node</span><span class="p">,</span>
+    <span class="n">ROSIDL_GET_MSG_TYPE_SUPPORT</span><span class="p">(</span><span class="n">std_msgs</span><span class="p">,</span> <span class="n">msg</span><span class="p">,</span> <span class="n">Int32</span><span class="p">),</span>
+    <span class="s">"heartbeat"</span><span class="p">));</span>
+
+  <span class="n">heartbeat_msg</span><span class="p">.</span><span class="n">data</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+  <span class="n">RCCHECK</span><span class="p">(</span><span class="n">rclc_timer_init_default</span><span class="p">(</span>
+    <span class="o">&amp;</span><span class="n">timer</span><span class="p">,</span> <span class="o">&amp;</span><span class="n">support</span><span class="p">,</span> <span class="n">RCL_MS_TO_NS</span><span class="p">(</span><span class="mi">1000</span><span class="p">),</span> <span class="n">timer_callback</span><span class="p">));</span>
+
+  <span class="n">RCCHECK</span><span class="p">(</span><span class="n">rclc_executor_init</span><span class="p">(</span><span class="o">&amp;</span><span class="n">executor</span><span class="p">,</span> <span class="o">&amp;</span><span class="n">support</span><span class="p">.</span><span class="n">context</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="o">&amp;</span><span class="n">allocator</span><span class="p">));</span>
+  <span class="n">RCCHECK</span><span class="p">(</span><span class="n">rclc_executor_add_timer</span><span class="p">(</span><span class="o">&amp;</span><span class="n">executor</span><span class="p">,</span> <span class="o">&amp;</span><span class="n">timer</span><span class="p">));</span>
+<span class="p">}</span>
+
+<span class="kt">void</span> <span class="nf">loop</span><span class="p">()</span> <span class="p">{</span>
+  <span class="n">rclc_executor_spin_some</span><span class="p">(</span><span class="o">&amp;</span><span class="n">executor</span><span class="p">,</span> <span class="n">RCL_MS_TO_NS</span><span class="p">(</span><span class="mi">10</span><span class="p">));</span>
+  <span class="n">delay</span><span class="p">(</span><span class="mi">10</span><span class="p">);</span>
+<span class="p">}</span>
+</code></pre></div></div>
+
+<p>几个关键点：</p>
+
+<ul>
+  <li><code class="language-plaintext highlighter-rouge">rclc_node_init_default(&amp;node, "car_base", "car", &amp;support)</code> 里的第三个参数是命名空间。节点全名是 <code class="language-plaintext highlighter-rouge">/car/car_base</code>，话题会落在 <code class="language-plaintext highlighter-rouge">/car/</code> 下。</li>
+  <li><code class="language-plaintext highlighter-rouge">rclc_publisher_init_default</code> 用的是默认 QoS（可靠传输）。先用默认值，别一上来就调 QoS。</li>
+  <li><code class="language-plaintext highlighter-rouge">rclc_executor_spin_some()</code> 必须被反复调用。回调不是硬件中断，不会自己跑。</li>
+  <li><code class="language-plaintext highlighter-rouge">set_microros_wifi_transports()</code> 内部会阻塞等待 Wi-Fi 连上。密码错、SSID 不存在、5 GHz 连不上，程序就停在这里，表现为“板子像死机”。台架上可以先打开串口看它卡在哪。</li>
+  <li>串口方案下 <code class="language-plaintext highlighter-rouge">Serial</code> 已经被 micro-ROS 占用，代码里的 <code class="language-plaintext highlighter-rouge">Serial.print</code> 要去掉，否则会干扰 XRCE 数据。</li>
+</ul>
+
+<p>烧录后，在 PC 上验证：</p>
+
+<div class="language-bash highlighter-rouge"><div class="highlight"><pre class="highlight"><code>ros2 node list
+</code></pre></div></div>
+
+<p>正常的话能看到：</p>
+
+<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>/car/car_base
+</code></pre></div></div>
+
+<p>再看话题：</p>
+
+<div class="language-bash highlighter-rouge"><div class="highlight"><pre class="highlight"><code>ros2 topic list <span class="nt">-t</span>
+</code></pre></div></div>
+
+<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>/car/heartbeat [std_msgs/msg/Int32]
+</code></pre></div></div>
+
+<p>然后看数据：</p>
+
+<div class="language-bash highlighter-rouge"><div class="highlight"><pre class="highlight"><code>ros2 topic <span class="nb">echo</span> /car/heartbeat
+</code></pre></div></div>
+
+<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>data: 1
+---
+data: 2
+---
+</code></pre></div></div>
+
+<p>最后确认频率：</p>
+
+<div class="language-bash highlighter-rouge"><div class="highlight"><pre class="highlight"><code>ros2 topic hz /car/heartbeat
+</code></pre></div></div>
+
+<p>应该接近 1 Hz。<strong>如果这一步不通，先别写电机代码。</strong> 通信链路和电机控制混在一起调，最后往往两个都调不出来。</p>
+
+<h2 id="6-接上电机从-cmd_vel-到-pwm">6. 接上电机：从 <code class="language-plaintext highlighter-rouge">/cmd_vel</code> 到 PWM</h2>
+
+<p>链路通了，接下来才是小车。ROS 2 这边约定俗成地用 <code class="language-plaintext highlighter-rouge">geometry_msgs/msg/Twist</code> 控制底盘：</p>
+
+<ul>
+  <li><code class="language-plaintext highlighter-rouge">linear.x</code>：前进速度，单位 m/s；</li>
+  <li><code class="language-plaintext highlighter-rouge">angular.z</code>：绕 z 轴的角速度，单位 rad/s，逆时针为正；</li>
+  <li>坐标系遵循 REP-103：x 向前、y 向左、z 向上。</li>
+</ul>
+
+<p>差速小车把 <code class="language-plaintext highlighter-rouge">(v, ω)</code> 拆成左右轮线速度：</p>
+
+<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>v_left  = v - ω · L / 2
+v_right = v + ω · L / 2
+</code></pre></div></div>
+
+<p>其中 <code class="language-plaintext highlighter-rouge">L</code> 是轮距。再除以轮半径 <code class="language-plaintext highlighter-rouge">r</code>，得到左右轮的角速度：</p>
+
+<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>ω_left  = v_left  / r
+ω_right = v_right / r
+</code></pre></div></div>
+
+<p>代入一组数感受一下：<code class="language-plaintext highlighter-rouge">v = 0.2 m/s</code>、<code class="language-plaintext highlighter-rouge">ω = 0</code>、<code class="language-plaintext highlighter-rouge">L = 0.17 m</code>、<code class="language-plaintext highlighter-rouge">r = 0.0325 m</code>，左右轮角速度都约等于 <code class="language-plaintext highlighter-rouge">6.15 rad/s</code>，车直行。如果 <code class="language-plaintext highlighter-rouge">ω = 1.0 rad/s</code>，左轮约 <code class="language-plaintext highlighter-rouge">3.54 rad/s</code>，右轮约 <code class="language-plaintext highlighter-rouge">8.77 rad/s</code>，车左转——左轮慢、右轮快，方向是对的。</p>
+
+<h3 id="61-在心跳固件上继续加">6.1 在心跳固件上继续加</h3>
+
+<p>下面的代码接在上一节的文件里。先加头文件和全局对象：</p>
+
+<div class="language-cpp highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="cp">#include</span> <span class="cpf">&lt;math.h&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;string.h&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;geometry_msgs/msg/twist.h&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;nav_msgs/msg/odometry.h&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;rmw_microros/rmw_microros.h&gt;</span><span class="cp">
+</span>
+<span class="n">rcl_subscription_t</span> <span class="n">cmd_sub</span><span class="p">;</span>
+<span class="n">rcl_publisher_t</span> <span class="n">odom_pub</span><span class="p">;</span>
+<span class="n">geometry_msgs__msg__Twist</span> <span class="n">cmd_msg</span><span class="p">;</span>
+<span class="n">nav_msgs__msg__Odometry</span> <span class="n">odom_msg</span><span class="p">;</span>
+<span class="n">rcl_timer_t</span> <span class="n">control_timer</span><span class="p">;</span>
+
+<span class="k">const</span> <span class="kt">float</span> <span class="n">WHEEL_RADIUS</span> <span class="o">=</span> <span class="mf">0.0325f</span><span class="p">;</span>   <span class="c1">// 轮半径，m</span>
+<span class="k">const</span> <span class="kt">float</span> <span class="n">WHEEL_TRACK</span>  <span class="o">=</span> <span class="mf">0.170f</span><span class="p">;</span>    <span class="c1">// 轮距，m</span>
+<span class="k">const</span> <span class="kt">float</span> <span class="n">MAX_WHEEL_W</span>  <span class="o">=</span> <span class="mf">20.0f</span><span class="p">;</span>     <span class="c1">// 单轮最大角速度，rad/s</span>
+<span class="k">const</span> <span class="kt">uint32_t</span> <span class="n">CMD_TIMEOUT_MS</span> <span class="o">=</span> <span class="mi">500</span><span class="p">;</span>  <span class="c1">// 多久没收到 cmd_vel 就停车</span>
+
+<span class="kt">float</span> <span class="n">target_left</span> <span class="o">=</span> <span class="mf">0.0f</span><span class="p">;</span>
+<span class="kt">float</span> <span class="n">target_right</span> <span class="o">=</span> <span class="mf">0.0f</span><span class="p">;</span>
+<span class="kt">uint32_t</span> <span class="n">last_cmd_ms</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+<span class="kt">float</span> <span class="n">pose_x</span> <span class="o">=</span> <span class="mf">0.0f</span><span class="p">,</span> <span class="n">pose_y</span> <span class="o">=</span> <span class="mf">0.0f</span><span class="p">,</span> <span class="n">pose_yaw</span> <span class="o">=</span> <span class="mf">0.0f</span><span class="p">;</span>
+
+<span class="kt">char</span> <span class="n">odom_frame</span><span class="p">[]</span> <span class="o">=</span> <span class="s">"odom"</span><span class="p">;</span>
+<span class="kt">char</span> <span class="n">base_frame</span><span class="p">[]</span> <span class="o">=</span> <span class="s">"base_link"</span><span class="p">;</span>
+</code></pre></div></div>
+
+<p><code class="language-plaintext highlighter-rouge">apply_motor()</code> 是硬件相关部分，先留成空函数，后面按你的电机驱动补：</p>
+
+<div class="language-cpp highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="kt">void</span> <span class="nf">apply_motor</span><span class="p">(</span><span class="kt">float</span> <span class="n">left_rad_s</span><span class="p">,</span> <span class="kt">float</span> <span class="n">right_rad_s</span><span class="p">)</span> <span class="p">{</span>
+  <span class="p">(</span><span class="kt">void</span><span class="p">)</span> <span class="n">left_rad_s</span><span class="p">;</span>
+  <span class="p">(</span><span class="kt">void</span><span class="p">)</span> <span class="n">right_rad_s</span><span class="p">;</span>
+  <span class="c1">// TODO: 角速度 -&gt; PWM，处理方向、死区、限幅和刹车</span>
+<span class="p">}</span>
+</code></pre></div></div>
+
+<p>订阅回调和定时器回调：</p>
+
+<div class="language-cpp highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="kt">void</span> <span class="nf">cmd_vel_callback</span><span class="p">(</span><span class="k">const</span> <span class="kt">void</span> <span class="o">*</span> <span class="n">msgin</span><span class="p">)</span> <span class="p">{</span>
+  <span class="k">const</span> <span class="k">auto</span> <span class="o">*</span> <span class="n">msg</span> <span class="o">=</span> <span class="k">static_cast</span><span class="o">&lt;</span><span class="k">const</span> <span class="n">geometry_msgs__msg__Twist</span> <span class="o">*&gt;</span><span class="p">(</span><span class="n">msgin</span><span class="p">);</span>
+  <span class="k">const</span> <span class="kt">float</span> <span class="n">v</span> <span class="o">=</span> <span class="n">msg</span><span class="o">-&gt;</span><span class="n">linear</span><span class="p">.</span><span class="n">x</span><span class="p">;</span>
+  <span class="k">const</span> <span class="kt">float</span> <span class="n">w</span> <span class="o">=</span> <span class="n">msg</span><span class="o">-&gt;</span><span class="n">angular</span><span class="p">.</span><span class="n">z</span><span class="p">;</span>
+
+  <span class="n">target_left</span>  <span class="o">=</span> <span class="p">(</span><span class="n">v</span> <span class="o">-</span> <span class="n">w</span> <span class="o">*</span> <span class="n">WHEEL_TRACK</span> <span class="o">*</span> <span class="mf">0.5f</span><span class="p">)</span> <span class="o">/</span> <span class="n">WHEEL_RADIUS</span><span class="p">;</span>
+  <span class="n">target_right</span> <span class="o">=</span> <span class="p">(</span><span class="n">v</span> <span class="o">+</span> <span class="n">w</span> <span class="o">*</span> <span class="n">WHEEL_TRACK</span> <span class="o">*</span> <span class="mf">0.5f</span><span class="p">)</span> <span class="o">/</span> <span class="n">WHEEL_RADIUS</span><span class="p">;</span>
+
+  <span class="c1">// 限幅，别让一条异常指令把电机拉满</span>
+  <span class="k">if</span> <span class="p">(</span><span class="n">target_left</span>  <span class="o">&gt;</span>  <span class="n">MAX_WHEEL_W</span><span class="p">)</span> <span class="n">target_left</span>  <span class="o">=</span>  <span class="n">MAX_WHEEL_W</span><span class="p">;</span>
+  <span class="k">if</span> <span class="p">(</span><span class="n">target_left</span>  <span class="o">&lt;</span> <span class="o">-</span><span class="n">MAX_WHEEL_W</span><span class="p">)</span> <span class="n">target_left</span>  <span class="o">=</span> <span class="o">-</span><span class="n">MAX_WHEEL_W</span><span class="p">;</span>
+  <span class="k">if</span> <span class="p">(</span><span class="n">target_right</span> <span class="o">&gt;</span>  <span class="n">MAX_WHEEL_W</span><span class="p">)</span> <span class="n">target_right</span> <span class="o">=</span>  <span class="n">MAX_WHEEL_W</span><span class="p">;</span>
+  <span class="k">if</span> <span class="p">(</span><span class="n">target_right</span> <span class="o">&lt;</span> <span class="o">-</span><span class="n">MAX_WHEEL_W</span><span class="p">)</span> <span class="n">target_right</span> <span class="o">=</span> <span class="o">-</span><span class="n">MAX_WHEEL_W</span><span class="p">;</span>
+
+  <span class="n">last_cmd_ms</span> <span class="o">=</span> <span class="n">millis</span><span class="p">();</span>
+<span class="p">}</span>
+
+<span class="kt">void</span> <span class="nf">control_callback</span><span class="p">(</span><span class="n">rcl_timer_t</span> <span class="o">*</span> <span class="n">timer</span><span class="p">,</span> <span class="kt">int64_t</span> <span class="n">last_call_time</span><span class="p">)</span> <span class="p">{</span>
+  <span class="p">(</span><span class="kt">void</span><span class="p">)</span> <span class="n">last_call_time</span><span class="p">;</span>
+  <span class="k">if</span> <span class="p">(</span><span class="n">timer</span> <span class="o">==</span> <span class="nb">nullptr</span><span class="p">)</span> <span class="k">return</span><span class="p">;</span>
+
+  <span class="c1">// 超时保护：上位机掉线、Wi-Fi 抖动、teleop 关掉，都必须停车</span>
+  <span class="k">if</span> <span class="p">(</span><span class="n">millis</span><span class="p">()</span> <span class="o">-</span> <span class="n">last_cmd_ms</span> <span class="o">&gt;</span> <span class="n">CMD_TIMEOUT_MS</span><span class="p">)</span> <span class="p">{</span>
+    <span class="n">target_left</span> <span class="o">=</span> <span class="mf">0.0f</span><span class="p">;</span>
+    <span class="n">target_right</span> <span class="o">=</span> <span class="mf">0.0f</span><span class="p">;</span>
+  <span class="p">}</span>
+
+  <span class="n">apply_motor</span><span class="p">(</span><span class="n">target_left</span><span class="p">,</span> <span class="n">target_right</span><span class="p">);</span>
+
+  <span class="c1">// 开环里程计：只用目标速度积分，仅供联调；真车请换成编码器测速</span>
+  <span class="k">const</span> <span class="kt">float</span> <span class="n">dt</span> <span class="o">=</span> <span class="mf">0.05f</span><span class="p">;</span>
+  <span class="k">const</span> <span class="kt">float</span> <span class="n">v</span> <span class="o">=</span> <span class="p">(</span><span class="n">target_left</span> <span class="o">+</span> <span class="n">target_right</span><span class="p">)</span> <span class="o">*</span> <span class="mf">0.5f</span> <span class="o">*</span> <span class="n">WHEEL_RADIUS</span><span class="p">;</span>
+  <span class="k">const</span> <span class="kt">float</span> <span class="n">w</span> <span class="o">=</span> <span class="p">(</span><span class="n">target_right</span> <span class="o">-</span> <span class="n">target_left</span><span class="p">)</span> <span class="o">*</span> <span class="n">WHEEL_RADIUS</span> <span class="o">/</span> <span class="n">WHEEL_TRACK</span><span class="p">;</span>
+
+  <span class="n">pose_x</span> <span class="o">+=</span> <span class="n">v</span> <span class="o">*</span> <span class="n">cosf</span><span class="p">(</span><span class="n">pose_yaw</span><span class="p">)</span> <span class="o">*</span> <span class="n">dt</span><span class="p">;</span>
+  <span class="n">pose_y</span> <span class="o">+=</span> <span class="n">v</span> <span class="o">*</span> <span class="n">sinf</span><span class="p">(</span><span class="n">pose_yaw</span><span class="p">)</span> <span class="o">*</span> <span class="n">dt</span><span class="p">;</span>
+  <span class="n">pose_yaw</span> <span class="o">+=</span> <span class="n">w</span> <span class="o">*</span> <span class="n">dt</span><span class="p">;</span>
+  <span class="k">if</span> <span class="p">(</span><span class="n">pose_yaw</span> <span class="o">&gt;</span> <span class="n">PI</span><span class="p">)</span> <span class="n">pose_yaw</span> <span class="o">-=</span> <span class="mf">2.0f</span> <span class="o">*</span> <span class="n">PI</span><span class="p">;</span>
+  <span class="k">if</span> <span class="p">(</span><span class="n">pose_yaw</span> <span class="o">&lt;</span> <span class="o">-</span><span class="n">PI</span><span class="p">)</span> <span class="n">pose_yaw</span> <span class="o">+=</span> <span class="mf">2.0f</span> <span class="o">*</span> <span class="n">PI</span><span class="p">;</span>
+
+  <span class="k">const</span> <span class="kt">int64_t</span> <span class="n">ns</span> <span class="o">=</span> <span class="n">rmw_uros_epoch_nanos</span><span class="p">();</span>
+  <span class="n">odom_msg</span><span class="p">.</span><span class="n">header</span><span class="p">.</span><span class="n">stamp</span><span class="p">.</span><span class="n">sec</span> <span class="o">=</span> <span class="k">static_cast</span><span class="o">&lt;</span><span class="kt">int32_t</span><span class="o">&gt;</span><span class="p">(</span><span class="n">ns</span> <span class="o">/</span> <span class="mi">1000000000LL</span><span class="p">);</span>
+  <span class="n">odom_msg</span><span class="p">.</span><span class="n">header</span><span class="p">.</span><span class="n">stamp</span><span class="p">.</span><span class="n">nanosec</span> <span class="o">=</span> <span class="k">static_cast</span><span class="o">&lt;</span><span class="kt">uint32_t</span><span class="o">&gt;</span><span class="p">(</span><span class="n">ns</span> <span class="o">%</span> <span class="mi">1000000000LL</span><span class="p">);</span>
+  <span class="n">odom_msg</span><span class="p">.</span><span class="n">pose</span><span class="p">.</span><span class="n">pose</span><span class="p">.</span><span class="n">position</span><span class="p">.</span><span class="n">x</span> <span class="o">=</span> <span class="n">pose_x</span><span class="p">;</span>
+  <span class="n">odom_msg</span><span class="p">.</span><span class="n">pose</span><span class="p">.</span><span class="n">pose</span><span class="p">.</span><span class="n">position</span><span class="p">.</span><span class="n">y</span> <span class="o">=</span> <span class="n">pose_y</span><span class="p">;</span>
+  <span class="n">odom_msg</span><span class="p">.</span><span class="n">pose</span><span class="p">.</span><span class="n">pose</span><span class="p">.</span><span class="n">orientation</span><span class="p">.</span><span class="n">z</span> <span class="o">=</span> <span class="n">sinf</span><span class="p">(</span><span class="n">pose_yaw</span> <span class="o">*</span> <span class="mf">0.5f</span><span class="p">);</span>
+  <span class="n">odom_msg</span><span class="p">.</span><span class="n">pose</span><span class="p">.</span><span class="n">pose</span><span class="p">.</span><span class="n">orientation</span><span class="p">.</span><span class="n">w</span> <span class="o">=</span> <span class="n">cosf</span><span class="p">(</span><span class="n">pose_yaw</span> <span class="o">*</span> <span class="mf">0.5f</span><span class="p">);</span>
+  <span class="n">odom_msg</span><span class="p">.</span><span class="n">twist</span><span class="p">.</span><span class="n">twist</span><span class="p">.</span><span class="n">linear</span><span class="p">.</span><span class="n">x</span> <span class="o">=</span> <span class="n">v</span><span class="p">;</span>
+  <span class="n">odom_msg</span><span class="p">.</span><span class="n">twist</span><span class="p">.</span><span class="n">twist</span><span class="p">.</span><span class="n">angular</span><span class="p">.</span><span class="n">z</span> <span class="o">=</span> <span class="n">w</span><span class="p">;</span>
+
+  <span class="n">rcl_publish</span><span class="p">(</span><span class="o">&amp;</span><span class="n">odom_pub</span><span class="p">,</span> <span class="o">&amp;</span><span class="n">odom_msg</span><span class="p">,</span> <span class="nb">nullptr</span><span class="p">);</span>
+<span class="p">}</span>
+</code></pre></div></div>
+
+<p>然后在 <code class="language-plaintext highlighter-rouge">setup()</code> 里，把上一节创建心跳发布者和心跳定时器的那几行删掉，换成下面这一段。注意 <code class="language-plaintext highlighter-rouge">executor</code> 的句柄数从 1 改成了 2，因为现在有一个订阅和一个定时器。如果你想保留心跳，就把句柄数改成 3，并在后面继续 <code class="language-plaintext highlighter-rouge">add_timer</code>；下面的例子只保留 <code class="language-plaintext highlighter-rouge">cmd_vel</code> 和 <code class="language-plaintext highlighter-rouge">odom</code>：</p>
+
+<div class="language-cpp highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="kt">void</span> <span class="nf">setup_entities</span><span class="p">()</span> <span class="p">{</span>
+  <span class="n">odom_msg</span><span class="p">.</span><span class="n">header</span><span class="p">.</span><span class="n">frame_id</span><span class="p">.</span><span class="n">data</span> <span class="o">=</span> <span class="n">odom_frame</span><span class="p">;</span>
+  <span class="n">odom_msg</span><span class="p">.</span><span class="n">header</span><span class="p">.</span><span class="n">frame_id</span><span class="p">.</span><span class="n">size</span> <span class="o">=</span> <span class="n">strlen</span><span class="p">(</span><span class="n">odom_frame</span><span class="p">);</span>
+  <span class="n">odom_msg</span><span class="p">.</span><span class="n">header</span><span class="p">.</span><span class="n">frame_id</span><span class="p">.</span><span class="n">capacity</span> <span class="o">=</span> <span class="k">sizeof</span><span class="p">(</span><span class="n">odom_frame</span><span class="p">);</span>
+
+  <span class="n">odom_msg</span><span class="p">.</span><span class="n">child_frame_id</span><span class="p">.</span><span class="n">data</span> <span class="o">=</span> <span class="n">base_frame</span><span class="p">;</span>
+  <span class="n">odom_msg</span><span class="p">.</span><span class="n">child_frame_id</span><span class="p">.</span><span class="n">size</span> <span class="o">=</span> <span class="n">strlen</span><span class="p">(</span><span class="n">base_frame</span><span class="p">);</span>
+  <span class="n">odom_msg</span><span class="p">.</span><span class="n">child_frame_id</span><span class="p">.</span><span class="n">capacity</span> <span class="o">=</span> <span class="k">sizeof</span><span class="p">(</span><span class="n">base_frame</span><span class="p">);</span>
+
+  <span class="c1">// 协方差先给一组经验值，真车要按编码器和 IMU 的噪声重调</span>
+  <span class="n">odom_msg</span><span class="p">.</span><span class="n">pose</span><span class="p">.</span><span class="n">covariance</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">=</span> <span class="mf">0.02f</span><span class="p">;</span>
+  <span class="n">odom_msg</span><span class="p">.</span><span class="n">pose</span><span class="p">.</span><span class="n">covariance</span><span class="p">[</span><span class="mi">7</span><span class="p">]</span> <span class="o">=</span> <span class="mf">0.02f</span><span class="p">;</span>
+  <span class="n">odom_msg</span><span class="p">.</span><span class="n">pose</span><span class="p">.</span><span class="n">covariance</span><span class="p">[</span><span class="mi">35</span><span class="p">]</span> <span class="o">=</span> <span class="mf">0.05f</span><span class="p">;</span>
+  <span class="n">odom_msg</span><span class="p">.</span><span class="n">twist</span><span class="p">.</span><span class="n">covariance</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">=</span> <span class="mf">0.02f</span><span class="p">;</span>
+  <span class="n">odom_msg</span><span class="p">.</span><span class="n">twist</span><span class="p">.</span><span class="n">covariance</span><span class="p">[</span><span class="mi">35</span><span class="p">]</span> <span class="o">=</span> <span class="mf">0.05f</span><span class="p">;</span>
+
+  <span class="n">RCCHECK</span><span class="p">(</span><span class="n">rclc_subscription_init_default</span><span class="p">(</span>
+    <span class="o">&amp;</span><span class="n">cmd_sub</span><span class="p">,</span> <span class="o">&amp;</span><span class="n">node</span><span class="p">,</span>
+    <span class="n">ROSIDL_GET_MSG_TYPE_SUPPORT</span><span class="p">(</span><span class="n">geometry_msgs</span><span class="p">,</span> <span class="n">msg</span><span class="p">,</span> <span class="n">Twist</span><span class="p">),</span>
+    <span class="s">"cmd_vel"</span><span class="p">));</span>
+
+  <span class="n">RCCHECK</span><span class="p">(</span><span class="n">rclc_publisher_init_default</span><span class="p">(</span>
+    <span class="o">&amp;</span><span class="n">odom_pub</span><span class="p">,</span> <span class="o">&amp;</span><span class="n">node</span><span class="p">,</span>
+    <span class="n">ROSIDL_GET_MSG_TYPE_SUPPORT</span><span class="p">(</span><span class="n">nav_msgs</span><span class="p">,</span> <span class="n">msg</span><span class="p">,</span> <span class="n">Odometry</span><span class="p">),</span>
+    <span class="s">"odom"</span><span class="p">));</span>
+
+  <span class="n">RCCHECK</span><span class="p">(</span><span class="n">rclc_timer_init_default</span><span class="p">(</span>
+    <span class="o">&amp;</span><span class="n">control_timer</span><span class="p">,</span> <span class="o">&amp;</span><span class="n">support</span><span class="p">,</span> <span class="n">RCL_MS_TO_NS</span><span class="p">(</span><span class="mi">50</span><span class="p">),</span> <span class="n">control_callback</span><span class="p">));</span>
+
+  <span class="n">RCCHECK</span><span class="p">(</span><span class="n">rclc_executor_init</span><span class="p">(</span><span class="o">&amp;</span><span class="n">executor</span><span class="p">,</span> <span class="o">&amp;</span><span class="n">support</span><span class="p">.</span><span class="n">context</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="o">&amp;</span><span class="n">allocator</span><span class="p">));</span>
+  <span class="n">RCCHECK</span><span class="p">(</span><span class="n">rclc_executor_add_subscription</span><span class="p">(</span>
+    <span class="o">&amp;</span><span class="n">executor</span><span class="p">,</span> <span class="o">&amp;</span><span class="n">cmd_sub</span><span class="p">,</span> <span class="o">&amp;</span><span class="n">cmd_msg</span><span class="p">,</span> <span class="o">&amp;</span><span class="n">cmd_vel_callback</span><span class="p">,</span> <span class="n">ON_NEW_DATA</span><span class="p">));</span>
+  <span class="n">RCCHECK</span><span class="p">(</span><span class="n">rclc_executor_add_timer</span><span class="p">(</span><span class="o">&amp;</span><span class="n">executor</span><span class="p">,</span> <span class="o">&amp;</span><span class="n">control_timer</span><span class="p">));</span>
+<span class="p">}</span>
+</code></pre></div></div>
+
+<p><code class="language-plaintext highlighter-rouge">setup()</code> 里的顺序也要调整一下：先建会话，再同步一次时间，最后创建实体。</p>
+
+<div class="language-cpp highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="n">allocator</span> <span class="o">=</span> <span class="n">rcl_get_default_allocator</span><span class="p">();</span>
+<span class="n">RCCHECK</span><span class="p">(</span><span class="n">rclc_support_init</span><span class="p">(</span><span class="o">&amp;</span><span class="n">support</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="nb">nullptr</span><span class="p">,</span> <span class="o">&amp;</span><span class="n">allocator</span><span class="p">));</span>
+
+<span class="c1">// 让 MCU 的时间戳变成 Unix 时间；失败也不阻塞启动，但 odom 时间戳可能是 0</span>
+<span class="k">if</span> <span class="p">(</span><span class="o">!</span><span class="n">rmw_uros_sync_session</span><span class="p">(</span><span class="mi">1000</span><span class="p">))</span> <span class="p">{</span>
+  <span class="c1">// 可以在这里闪灯提示，串口方案下不要用 Serial 打印</span>
+<span class="p">}</span>
+
+<span class="n">RCCHECK</span><span class="p">(</span><span class="n">rclc_node_init_default</span><span class="p">(</span><span class="o">&amp;</span><span class="n">node</span><span class="p">,</span> <span class="s">"car_base"</span><span class="p">,</span> <span class="s">"car"</span><span class="p">,</span> <span class="o">&amp;</span><span class="n">support</span><span class="p">));</span>
+<span class="n">setup_entities</span><span class="p">();</span>
+</code></pre></div></div>
+
+<p>这里有几个设计取舍，值得说明白：</p>
+
+<ul>
+  <li><strong><code class="language-plaintext highlighter-rouge">cmd_vel</code> 回调只做换算和限幅，不直接驱动电机。</strong> 真正输出 PWM 放在 20 Hz 的定时器里，这样即使上位机突然不发指令，定时器仍然能执行超时停车。</li>
+  <li><strong>开环里程计是故意的。</strong> 先用目标速度积分，能把 <code class="language-plaintext highlighter-rouge">/car/odom</code> 的通路和 RViz 显示跑通；但它不知道轮子有没有打滑、有没有被挡住，不能拿去做 Nav2 的定位。真车要换成编码器测速，再用同一套消息发出去。</li>
+  <li><strong><code class="language-plaintext highlighter-rouge">frame_id</code> 和 <code class="language-plaintext highlighter-rouge">child_frame_id</code> 是字符串字面量。</strong> micro-ROS 没有 <code class="language-plaintext highlighter-rouge">std::string</code>，字符串要自己填 <code class="language-plaintext highlighter-rouge">data / size / capacity</code>。这里指向全局数组，生命周期贯穿整个程序，所以是安全的。</li>
+  <li><strong><code class="language-plaintext highlighter-rouge">dt</code> 固定成 0.05 s</strong>，对应 50 ms 定时器。严格做法是用 <code class="language-plaintext highlighter-rouge">last_call_time</code> 算真实间隔，但固定值足够先把链路跑通；如果定时器抖动明显，再改成实际间隔。</li>
+  <li><strong>超时时间 500 ms</strong> 是联调值。真车可以更短，比如 200–300 ms；但太短会因为 Wi-Fi 抖动频繁停车。</li>
+</ul>
+
+<h3 id="62-用键盘试一下">6.2 用键盘试一下</h3>
+
+<p>先把小车架空，轮子离地，再跑：</p>
+
+<div class="language-bash highlighter-rouge"><div class="highlight"><pre class="highlight"><code>ros2 run teleop_twist_keyboard teleop_twist_keyboard <span class="se">\</span>
+  <span class="nt">--ros-args</span> <span class="nt">-r</span> cmd_vel:<span class="o">=</span>/car/cmd_vel
+</code></pre></div></div>
+
+<p>按键说明：<code class="language-plaintext highlighter-rouge">i</code> 前进，<code class="language-plaintext highlighter-rouge">,</code> 后退，<code class="language-plaintext highlighter-rouge">j</code> 左转，<code class="language-plaintext highlighter-rouge">l</code> 右转，<code class="language-plaintext highlighter-rouge">k</code> 停车。先看轮子转向对不对，再落地。</p>
+
+<p>验证话题：</p>
+
+<div class="language-bash highlighter-rouge"><div class="highlight"><pre class="highlight"><code>ros2 topic <span class="nb">echo</span> /car/cmd_vel <span class="nt">--once</span>
+ros2 topic <span class="nb">echo</span> /car/odom <span class="nt">--once</span>
+ros2 topic hz /car/odom
+</code></pre></div></div>
+
+<p><code class="language-plaintext highlighter-rouge">/car/odom</code> 应该接近 20 Hz。如果只有几 Hz，先怀疑串口带宽、Wi-Fi 丢包，或者 <code class="language-plaintext highlighter-rouge">apply_motor()</code> 里有阻塞操作。</p>
+
+<p>RViz 里可以这样看：</p>
+
+<ul>
+  <li>Fixed Frame 填 <code class="language-plaintext highlighter-rouge">odom</code>；</li>
+  <li>Add → Odometry → Topic 选 <code class="language-plaintext highlighter-rouge">/car/odom</code>；</li>
+  <li>只看里程计箭头时，Fixed Frame 和消息里的 <code class="language-plaintext highlighter-rouge">frame_id</code> 都填 <code class="language-plaintext highlighter-rouge">odom</code>，不依赖额外的坐标变换；但要让 RViz 的 TF 树完整、显示 RobotModel，就必须有 <code class="language-plaintext highlighter-rouge">odom -&gt; base_link</code> 的 TF。</li>
+</ul>
+
+<p>这里有个常见的错误：<strong>不要用 <code class="language-plaintext highlighter-rouge">static_transform_publisher</code> 把 <code class="language-plaintext highlighter-rouge">odom -&gt; base_link</code> 固定住。</strong> 静态变换不会跟着里程计走，模型会永远停在原点。正确做法是让 TF 跟着 <code class="language-plaintext highlighter-rouge">/car/odom</code> 更新：可以在主机上写一个小节点订阅 <code class="language-plaintext highlighter-rouge">/car/odom</code> 并广播 TF，也可以让 MCU 直接发 <code class="language-plaintext highlighter-rouge">tf2_msgs/msg/TFMessage</code>。前者让 MCU 更轻，后者链路更短，按你的系统选。</p>
+
+<h2 id="7-ros2-node-list-为空到底查哪">7. <code class="language-plaintext highlighter-rouge">ros2 node list</code> 为空，到底查哪</h2>
+
+<p>先把排查顺序画出来，别一头扎进驱动重装：</p>
+
+<pre><code class="language-mermaid">flowchart TD
+    A["ros2 node list 为空"] --&gt; B{"Agent 日志里有&lt;br&gt;session / CREATE_CLIENT 吗？"}
+    B -- 没有 --&gt; C["查 MCU 固件、transport、IP、端口、防火墙、波特率"]
+    B -- 有 --&gt; D{"日志里有&lt;br&gt;CREATE_PUBLISHER / CREATE_SUBSCRIBER 吗？"}
+    D -- 没有 --&gt; E["实体创建失败：内存、类型支持、版本不匹配"]
+    D -- 有 --&gt; F{"ros2 topic list 能看到话题吗？"}
+    F -- 不能 --&gt; G["Agent 与 CLI 不在同一个 ROS_DOMAIN_ID / DDS 发现失败"]
+    F -- 能 --&gt; H["查 QoS、executor 是否 spin、回调是否阻塞"]
+</code></pre>
+
+<p>把常见现象整理成表：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>现象</th>
+      <th>最可能的原因</th>
+      <th>先查什么</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">ros2 node list</code> 空，Agent 也没日志</td>
+      <td>固件没跑 / 传输没选对 / 线没接好</td>
+      <td>板子是否在跑；<code class="language-plaintext highlighter-rouge">set_microros_*</code> 是否被执行到</td>
+    </tr>
+    <tr>
+      <td>Agent 有 session，但没有 node</td>
+      <td>实体创建失败、内存不足、版本不匹配</td>
+      <td>Agent 日志里的 <code class="language-plaintext highlighter-rouge">CREATE_CLIENT</code> / <code class="language-plaintext highlighter-rouge">CREATE_PUBLISHER</code>；固件和 Agent 的发行版</td>
+    </tr>
+    <tr>
+      <td>有 node，但话题没数据</td>
+      <td>executor 没 spin、回调阻塞、QoS 不兼容</td>
+      <td><code class="language-plaintext highlighter-rouge">ros2 topic info /car/odom -v</code>；<code class="language-plaintext highlighter-rouge">ros2 topic echo /car/odom --qos-reliability best_effort</code></td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">Permission denied</code></td>
+      <td>当前用户不在 <code class="language-plaintext highlighter-rouge">dialout</code> 组</td>
+      <td><code class="language-plaintext highlighter-rouge">groups</code>；<code class="language-plaintext highlighter-rouge">sudo usermod -aG dialout $USER</code></td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">Device or resource busy</code></td>
+      <td>串口监视器 / 另一个 Agent / brltty</td>
+      <td><code class="language-plaintext highlighter-rouge">sudo lsof /dev/ttyUSB0</code></td>
+    </tr>
+    <tr>
+      <td>连上几秒就掉</td>
+      <td>Wi-Fi 省电、信号弱、IP 变了、Agent 重启</td>
+      <td><code class="language-plaintext highlighter-rouge">WiFi.setSleep(false)</code>；DHCP 保留；Agent 日志</td>
+    </tr>
+    <tr>
+      <td>时间戳是 0 / TF 报 extrapolation</td>
+      <td>没做时间同步</td>
+      <td><code class="language-plaintext highlighter-rouge">rmw_uros_sync_session()</code> 的返回值</td>
+    </tr>
+    <tr>
+      <td>频率低、控制延迟大</td>
+      <td>串口带宽、Wi-Fi 重传、<code class="language-plaintext highlighter-rouge">-v6</code> 日志、回调阻塞</td>
+      <td><code class="language-plaintext highlighter-rouge">ros2 topic hz</code>；先降到 <code class="language-plaintext highlighter-rouge">-v4</code>；检查 <code class="language-plaintext highlighter-rouge">apply_motor()</code></td>
+    </tr>
+    <tr>
+      <td>一给 <code class="language-plaintext highlighter-rouge">cmd_vel</code> 就重启</td>
+      <td>电机供电不足、电源干扰、欠压复位</td>
+      <td>电机电源和 MCU 电源是否分开；信号地是否共地</td>
+    </tr>
+    <tr>
+      <td>Docker 里 Agent 正常，外面看不到</td>
+      <td>没加 <code class="language-plaintext highlighter-rouge">--net=host</code>、<code class="language-plaintext highlighter-rouge">ROS_DOMAIN_ID</code> 不一致</td>
+      <td><code class="language-plaintext highlighter-rouge">docker run</code> 参数；两边环境变量</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>几个补充：</p>
+
+<ul>
+  <li><strong>Agent 启动晚于 MCU</strong>：如果固件没有重连逻辑，MCU 启动时连不上就一直卡着。先启动 Agent，再复位 MCU，是最简单的验证方法。</li>
+  <li><strong><code class="language-plaintext highlighter-rouge">ros2 daemon</code> 缓存了旧图</strong>：换过网络或 Agent 后，执行 <code class="language-plaintext highlighter-rouge">ros2 daemon stop</code>，再重新 <code class="language-plaintext highlighter-rouge">ros2 node list</code>。</li>
+  <li><strong>DDS 发现失败</strong>：默认发现依赖组播，VPN、虚拟机 NAT、公司网络经常把它掐掉。台架上尽量让 Agent 和 ROS 2 命令在同一台机器上；跨机器时确认两端在同一个 <code class="language-plaintext highlighter-rouge">ROS_DOMAIN_ID</code>，并且网络允许组播或已配置单播发现。</li>
+  <li><strong><code class="language-plaintext highlighter-rouge">-v6</code> 不是万能的</strong>：它能把 XRCE 的创建过程打出来，但日志本身也会影响时序。定位到问题后降回 <code class="language-plaintext highlighter-rouge">-v4</code>。</li>
+</ul>
+
+<h2 id="8-让它稳重连时间qos-和安全">8. 让它稳：重连、时间、QoS 和安全</h2>
+
+<p>链路能通只是第一步。小车跑起来之后，Wi-Fi 会抖、Agent 会重启、电池会掉压，这些都不是“异常”，而是常态。</p>
+
+<h3 id="81-断线重连">8.1 断线重连</h3>
+
+<p><code class="language-plaintext highlighter-rouge">micro_ros_arduino</code> 自带一个重连示例，核心是一个状态机：</p>
+
+<div class="language-cpp highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="k">enum</span> <span class="n">State</span> <span class="p">{</span>
+  <span class="n">WAITING_AGENT</span><span class="p">,</span>
+  <span class="n">AGENT_AVAILABLE</span><span class="p">,</span>
+  <span class="n">AGENT_CONNECTED</span><span class="p">,</span>
+  <span class="n">AGENT_DISCONNECTED</span>
+<span class="p">};</span>
+</code></pre></div></div>
+
+<p>连接前用 <code class="language-plaintext highlighter-rouge">rmw_uros_ping_agent(100, 1)</code> 探测 Agent；连上之后定期 ping，失败就销毁实体、回到等待状态。关键不是这段 <code class="language-plaintext highlighter-rouge">switch</code> 本身，而是两件事：</p>
+
+<ol>
+  <li><strong>断线时先把电机停掉，再重建实体。</strong> 不要让 <code class="language-plaintext highlighter-rouge">rcl_publish()</code> 的失败阻塞控制循环。</li>
+  <li><strong>实体要销毁再重建。</strong> Agent 重启后，旧的 XRCE 会话和实体已经不存在了，只重连 transport 不重建实体，ROS 2 这边仍然看不到节点。</li>
+</ol>
+
+<p><code class="language-plaintext highlighter-rouge">ping_agent()</code> 会阻塞到超时，别在每个控制周期里都调用。用 200–500 ms 的节流，或者放到单独的定时器里。</p>
+
+<h3 id="82-时间同步">8.2 时间同步</h3>
+
+<p>MCU 上电后的时钟是“开机了多久”，不是 Unix 时间。<code class="language-plaintext highlighter-rouge">Odometry.header.stamp</code> 如果填的是开机时间，RViz 和 TF 会把它当成 1970 年附近的时间，表现为数据“太旧”或 extrapolation 报错。</p>
+
+<p>在 <code class="language-plaintext highlighter-rouge">rclc_support_init()</code> 之后调用一次：</p>
+
+<div class="language-cpp highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="n">rmw_uros_sync_session</span><span class="p">(</span><span class="mi">1000</span><span class="p">);</span>
+</code></pre></div></div>
+
+<p>之后用 <code class="language-plaintext highlighter-rouge">rmw_uros_epoch_nanos()</code> 取时间戳。Agent 会把自己的时钟同步给 MCU，所以主机本身要开着 NTP；主机时间不对，MCU 也不会对。重连之后要重新同步一次。</p>
+
+<h3 id="83-qos别让旧指令在恢复后补刀">8.3 QoS：别让旧指令在恢复后“补刀”</h3>
+
+<p>QoS 不匹配是“话题能看到、就是没数据”的常见原因。几个实用原则：</p>
+
+<ul>
+  <li>高频传感器数据（IMU、里程计）可以用 <code class="language-plaintext highlighter-rouge">best_effort</code>，丢一帧比堵住链路好；</li>
+  <li>控制指令用可靠传输，但队列要小，<code class="language-plaintext highlighter-rouge">keep_last</code> 1–10 就够；</li>
+  <li>MCU 发 <code class="language-plaintext highlighter-rouge">best_effort</code> 时，<code class="language-plaintext highlighter-rouge">ros2 topic echo</code> 默认的可靠订阅会收不到，要加 <code class="language-plaintext highlighter-rouge">--qos-reliability best_effort</code>；</li>
+  <li><strong>可靠传输不等于安全</strong>：网络恢复后，队列里积压的旧 <code class="language-plaintext highlighter-rouge">cmd_vel</code> 可能被补发。真正的安全边界是 MCU 侧的超时停车和限幅，不是 QoS。</li>
+</ul>
+
+<p>查看两端 QoS 是否兼容：</p>
+
+<div class="language-bash highlighter-rouge"><div class="highlight"><pre class="highlight"><code>ros2 topic info /car/cmd_vel <span class="nt">-v</span>
+</code></pre></div></div>
+
+<h3 id="84-带宽和延迟">8.4 带宽和延迟</h3>
+
+<p>115200 8N1 的理论吞吐是 <code class="language-plaintext highlighter-rouge">115200 / 10 = 11520 B/s</code>，再扣掉 XRCE 帧头和 DDS 序列化开销，实际可用更低。一条 <code class="language-plaintext highlighter-rouge">Twist</code> 很小，20 Hz 没问题；但如果你把摄像头图像、点云往 micro-ROS 里塞，串口会立刻成为瓶颈。</p>
+
+<p>几个降低延迟的办法：</p>
+
+<ul>
+  <li>串口台架够用，跑车优先 Wi-Fi；</li>
+  <li>Wi-Fi 下在固件里关掉省电：<code class="language-plaintext highlighter-rouge">WiFi.setSleep(false);</code>，代价是功耗上升；</li>
+  <li>Agent 日常用 <code class="language-plaintext highlighter-rouge">-v4</code>，别长期 <code class="language-plaintext highlighter-rouge">-v6</code>；</li>
+  <li>里程计 20–50 Hz 足够，没必要 200 Hz；</li>
+  <li>图像和点云交给板载算力或另一台机载电脑，不要走 MCU。</li>
+</ul>
+
+<h3 id="85-安全边界">8.5 安全边界</h3>
+
+<p>默认配置下，XRCE-DDS 链路没有加密和鉴权。也就是说，同一个网络里能连到 Agent 的人，理论上可以创建实体、发 <code class="language-plaintext highlighter-rouge">cmd_vel</code>。这不是 micro-ROS 独有的问题，但做小车的人容易忽略。</p>
+
+<p>最低限度：</p>
+
+<ul>
+  <li>不要把 Agent 的 UDP 端口暴露到公网；</li>
+  <li>用独立的局域网或 VPN，别和办公网混在一起；</li>
+  <li>MCU 侧对 <code class="language-plaintext highlighter-rouge">cmd_vel</code> 做限幅、斜率限制和超时停车；</li>
+  <li>车上留一个物理急停或电机电源开关，软件失联时能断电。</li>
+</ul>
+
+<h2 id="9-把它变成一条命令">9. 把它变成一条命令</h2>
+
+<p>调通之后，每次都手敲一长串 Agent 命令很烦。可以写一个 launch 文件：</p>
+
+<div class="language-python highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="kn">from</span> <span class="n">launch</span> <span class="kn">import</span> <span class="n">LaunchDescription</span>
+<span class="kn">from</span> <span class="n">launch_ros.actions</span> <span class="kn">import</span> <span class="n">Node</span>
+
+
+<span class="k">def</span> <span class="nf">generate_launch_description</span><span class="p">():</span>
+    <span class="k">return</span> <span class="nc">LaunchDescription</span><span class="p">([</span>
+        <span class="nc">Node</span><span class="p">(</span>
+            <span class="n">package</span><span class="o">=</span><span class="sh">'</span><span class="s">micro_ros_agent</span><span class="sh">'</span><span class="p">,</span>
+            <span class="n">executable</span><span class="o">=</span><span class="sh">'</span><span class="s">micro_ros_agent</span><span class="sh">'</span><span class="p">,</span>
+            <span class="n">name</span><span class="o">=</span><span class="sh">'</span><span class="s">micro_ros_agent</span><span class="sh">'</span><span class="p">,</span>
+            <span class="n">output</span><span class="o">=</span><span class="sh">'</span><span class="s">screen</span><span class="sh">'</span><span class="p">,</span>
+            <span class="n">arguments</span><span class="o">=</span><span class="p">[</span><span class="sh">'</span><span class="s">serial --dev /dev/ttyUSB0 -b 115200 -v 4</span><span class="sh">'</span><span class="p">],</span>
+        <span class="p">),</span>
+    <span class="p">])</span>
+</code></pre></div></div>
+
+<p>注意 <code class="language-plaintext highlighter-rouge">arguments</code> 里是<strong>一个带空格的字符串</strong>，不是 <code class="language-plaintext highlighter-rouge">['serial', '--dev', ...]</code>。<code class="language-plaintext highlighter-rouge">micro_ros_agent</code> 的 <code class="language-plaintext highlighter-rouge">main()</code> 对 launch 做了特殊处理：它会在 <code class="language-plaintext highlighter-rouge">--ros-args</code> 之前把这一整串再拆开。拆成多个列表元素反而会触发它的参数检查。</p>
+
+<p>如果要开机自启，可以用 systemd。下面是一个 UDP 版本的例子：</p>
+
+<div class="language-ini highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="nn">[Unit]</span><span class="w">
+</span><span class="py">Description</span><span class="p">=</span><span class="s">micro-ROS Agent (UDP 8888)</span>
+<span class="py">After</span><span class="p">=</span><span class="s">network-online.target</span>
+<span class="py">Wants</span><span class="p">=</span><span class="s">network-online.target</span>
+<span class="w">
+</span><span class="nn">[Service]</span><span class="w">
+</span><span class="py">Environment</span><span class="p">=</span><span class="s">ROS_DOMAIN_ID=0</span>
+<span class="py">ExecStart</span><span class="p">=</span><span class="s">/bin/bash -lc 'source /opt/ros/jazzy/setup.bash &amp;&amp; exec ros2 run micro_ros_agent micro_ros_agent udp4 --port 8888 -v4'</span>
+<span class="py">Restart</span><span class="p">=</span><span class="s">always</span>
+<span class="py">RestartSec</span><span class="p">=</span><span class="s">2</span>
+<span class="w">
+</span><span class="nn">[Install]</span><span class="w">
+</span><span class="py">WantedBy</span><span class="p">=</span><span class="s">multi-user.target</span>
+</code></pre></div></div>
+
+<div class="language-bash highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="nb">sudo </span>systemctl daemon-reload
+<span class="nb">sudo </span>systemctl <span class="nb">enable</span> <span class="nt">--now</span> micro-ros-agent.service
+journalctl <span class="nt">-u</span> micro-ros-agent <span class="nt">-f</span>
+</code></pre></div></div>
+
+<p>串口版本建议把 <code class="language-plaintext highlighter-rouge">/dev/ttyUSB0</code> 换成 <code class="language-plaintext highlighter-rouge">/dev/serial/by-id/...</code>，避免重新插拔后编号从 <code class="language-plaintext highlighter-rouge">ttyUSB0</code> 变成 <code class="language-plaintext highlighter-rouge">ttyUSB1</code>。</p>
+
+<h2 id="10-验收清单">10. 验收清单</h2>
+
+<p>把下面这些逐条打勾，基本就说明链路是可靠的，而不是“碰巧通了一次”：</p>
+
+<ul class="task-list">
+  <li class="task-list-item"><input type="checkbox" class="task-list-item-checkbox" disabled="disabled" /><code class="language-plaintext highlighter-rouge">ros2 node list</code> 能看到 <code class="language-plaintext highlighter-rouge">/car/car_base</code></li>
+  <li class="task-list-item"><input type="checkbox" class="task-list-item-checkbox" disabled="disabled" /><code class="language-plaintext highlighter-rouge">ros2 topic list -t</code> 里话题类型正确</li>
+  <li class="task-list-item"><input type="checkbox" class="task-list-item-checkbox" disabled="disabled" /><code class="language-plaintext highlighter-rouge">/car/heartbeat</code> 频率稳定，<code class="language-plaintext highlighter-rouge">/car/odom</code> 接近 20 Hz</li>
+  <li class="task-list-item"><input type="checkbox" class="task-list-item-checkbox" disabled="disabled" /><code class="language-plaintext highlighter-rouge">teleop_twist_keyboard</code> 能控制前进、后退、转向</li>
+  <li class="task-list-item"><input type="checkbox" class="task-list-item-checkbox" disabled="disabled" />松开按键或关掉 teleop，500 ms 内电机停转</li>
+  <li class="task-list-item"><input type="checkbox" class="task-list-item-checkbox" disabled="disabled" />拔掉 Wi-Fi / 串口，电机停转；插回后能重连并重新出现节点</li>
+  <li class="task-list-item"><input type="checkbox" class="task-list-item-checkbox" disabled="disabled" />RViz 里 <code class="language-plaintext highlighter-rouge">odom</code> 箭头方向与实际运动一致</li>
+  <li class="task-list-item"><input type="checkbox" class="task-list-item-checkbox" disabled="disabled" /><code class="language-plaintext highlighter-rouge">ros2 topic echo /car/odom</code> 的时间戳不是 0</li>
+  <li class="task-list-item"><input type="checkbox" class="task-list-item-checkbox" disabled="disabled" />Agent 重启后，MCU 能销毁并重建实体</li>
+  <li class="task-list-item"><input type="checkbox" class="task-list-item-checkbox" disabled="disabled" />电机电源和 MCU 电源分开，急停可用</li>
+</ul>
+
+<h2 id="最后">最后</h2>
+
+<p>micro-ROS Agent 的价值，不是让 MCU 跑起完整的 ROS 2，而是让 MCU 的实体被 ROS 2 看见。它像一扇门：门内是几百 KB 的单片机，门外是整个 ROS 2 生态。门能不能稳住，靠的不是 Agent 一个进程，而是波特率、IP、QoS、超时停车和重连逻辑这些不太性感的东西。</p>
+
+<p>如果只能记住三件事：</p>
+
+<ol>
+  <li><strong>Agent 跑在主机上</strong>，不在小车上；</li>
+  <li><strong>MCU 必须跑 micro-ROS 固件</strong>，Agent 不会替它创建节点；</li>
+  <li><strong>两边的传输参数必须对齐</strong>：串口看端口和波特率，Wi-Fi 看 IP、端口和防火墙。</li>
+</ol>
+
+<p>把这三件事对齐，<code class="language-plaintext highlighter-rouge">ros2 node list</code> 里就会出现那行 <code class="language-plaintext highlighter-rouge">/car/car_base</code>。那一刻，几百 KB 的单片机就正式成了 ROS 2 网络里的一个节点。</p>
+
+<blockquote>
+  <p>说明：本文按 ROS 2 Jazzy + ESP32 的通用路径编写，引脚、轮距、轮径和电机驱动需要按你的小车修改；代码里的 <code class="language-plaintext highlighter-rouge">apply_motor()</code> 是待补全的硬件钩子。文中命令用于说明链路和排查方法，未在你的实车环境执行。</p>
+</blockquote>
+
+    </div>
+
+    
+    <footer class="post-tags">
+      <span>标签:</span>
+      
+      <a href="/posts/?tag=%E6%9C%BA%E5%99%A8%E4%BA%BA">机器人</a>
+      
+    </footer>
+    
+
+    <!-- 上一篇 / 下一篇(Jekyll 内置,按文章顺序) -->
+    <nav class="post-nav">
+      
+      <a class="post-nav-prev" href="/2026/11/04/llm-embodied-node/">← 一句话，让节点动起来：大模型如何控制具身智能设备</a>
+      
+      
+      <a class="post-nav-next" href="/2026/11/13/qwen3-8b-local-deploy/">把千问3 8B 请进自己的电脑：Qwen3-8B 本地部署与调参 →</a>
+      
+    </nav>
+
+    <!-- 留言区(Giscus) -->
+    <!-- =============================================================================
+     Giscus 留言区(基于 GitHub Discussions)
+     配置文档:https://giscus.app
+     说明:repo-id 和 category-id 需要你在 giscus.app 页面生成后填入。
+     ============================================================================= -->
+<section class="post-comments">
+  <h2 class="comments-title">留言</h2>
+  <div id="giscus-container"></div>
+</section>
+
+<script>
+  (function () {
+    // 读取当前博客主题(浅色/深色),让 Giscus 初始主题与之匹配
+    var currentTheme = document.documentElement.getAttribute('data-theme') === 'dark'
+      ? 'dark'
+      : 'light';
+
+    var container = document.getElementById('giscus-container');
+    var script = document.createElement('script');
+    script.src = 'https://giscus.app/client.js';
+    script.setAttribute('data-repo', 'VoVL773/VoVL773.github.io');
+    script.setAttribute('data-repo-id', 'R_kgDOUOAOAA');
+    script.setAttribute('data-category', 'Announcements');
+    script.setAttribute('data-category-id', 'DIC_kwDOUOAOAM4DFTd6');
+    script.setAttribute('data-mapping', 'pathname');
+    script.setAttribute('data-strict', '0');
+    script.setAttribute('data-reactions-enabled', '1');
+    script.setAttribute('data-emit-metadata', '0');
+    script.setAttribute('data-input-position', 'bottom');
+    script.setAttribute('data-theme', currentTheme);
+    script.setAttribute('data-lang', 'zh-CN');
+    script.setAttribute('crossorigin', 'anonymous');
+    script.async = true;
+    container.appendChild(script);
+  })();
+</script>
+
+  </article>
+
+  <!-- 右侧目录(TOC):由下方脚本从 .post-content 内的 h2/h3 自动生成,
+       窄屏(<=1024px)由 CSS 隐藏,不影响移动端阅读。 -->
+  <aside class="toc" aria-label="文章目录">
+    <div class="toc-inner">
+      <div class="toc-title">目录</div>
+      <nav id="toc-nav" class="toc-nav"></nav>
+    </div>
+  </aside>
+</div>
+
+<!-- ===== 文章目录(TOC)交互脚本 =====
+     职责:从 .post-content 抓取 h2/h3 自动生成右侧目录链接,
+     点击平滑跳转、滚动时高亮当前章节。
+     内联在此处而非外链:TOC 逻辑与 TOC 结构强相关,且仅文章页需要。 -->
+<script>
+  (function () {
+    var content = document.querySelector('.post-content');
+    var nav = document.getElementById('toc-nav');
+    var tocAside = document.querySelector('.toc');
+    if (!content || !nav) return;
+
+    // 收集文章正文中的二级、三级标题(kramdown 已自动生成 id)
+    var headings = Array.prototype.slice.call(content.querySelectorAll('h2, h3'));
+
+    // 文章没有标题时,隐藏整个目录侧栏,布局自动回退为单栏
+    if (headings.length === 0) {
+      if (tocAside) tocAside.style.display = 'none';
+      return;
+    }
+
+    // 兜底:为没有 id 的标题补一个,避免点击跳转失效
+    headings.forEach(function (h, i) {
+      if (!h.id) h.id = 'toc-heading-' + i;
+    });
+
+    // 生成目录链接:h2 顶格,h3 缩进
+    var frag = document.createDocumentFragment();
+    headings.forEach(function (h) {
+      var a = document.createElement('a');
+      a.href = '#' + h.id;
+      a.textContent = h.textContent;
+      a.className = 'toc-level-' + h.tagName.toLowerCase().slice(1);
+      a.setAttribute('data-target', h.id);
+      frag.appendChild(a);
+    });
+    nav.appendChild(frag);
+
+    var links = Array.prototype.slice.call(nav.querySelectorAll('a'));
+    var linksById = {};
+    links.forEach(function (a) { linksById[a.getAttribute('data-target')] = a; });
+
+    // 点击:平滑滚动到对应标题,并更新地址栏 hash(不触发跳转)
+    links.forEach(function (a) {
+      a.addEventListener('click', function (e) {
+        e.preventDefault();
+        var target = document.getElementById(a.getAttribute('data-target'));
+        if (!target) return;
+        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        history.replaceState(null, '', '#' + a.getAttribute('data-target'));
+      });
+    });
+
+    // 滚动高亮:找到离视口顶部最近(且已滚过)的标题,用 rAF 节流
+    var OFFSET = 100; // 顶部留白,避免标题贴着视口顶就算"当前"
+    var ticking = false;
+
+    function updateActive() {
+      ticking = false;
+      var scrollY = window.scrollY;
+      var current = null;
+      for (var i = 0; i < headings.length; i++) {
+        if (headings[i].getBoundingClientRect().top + scrollY - OFFSET <= scrollY) {
+          current = headings[i];
+        }
+      }
+      links.forEach(function (l) { l.classList.remove('is-active'); });
+      if (current && linksById[current.id]) {
+        linksById[current.id].classList.add('is-active');
+      }
+    }
+
+    function onScroll() {
+      if (!ticking) {
+        window.requestAnimationFrame(updateActive);
+        ticking = true;
+      }
+    }
+
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll, { passive: true });
+    updateActive();
+  })();
+</script>
+
+<!-- ===== Mermaid 图表(按需加载)=====
+     仅当本文真的有 ```mermaid 代码块时才引入,避免其它文章白白下载 3.5MB 的库。
+     content 在这里是已渲染完的 HTML,所以直接按 class 判断即可。 -->
+
+<script>
+  (function () {
+    // kramdown 对未知语言只输出 <pre><code class="language-mermaid">,没有 highlighter 包裹。
+    // closest 兜底是为了兼容以后万一变回 <div class="language-mermaid highlighter-rouge"> 的结构。
+    var codes = Array.prototype.slice.call(
+      document.querySelectorAll('pre > code.language-mermaid')
+    );
+    if (codes.length === 0) return;
+
+    // 换成 mermaid 需要的 <div class="mermaid">。
+    // 原始文本存进 data-src:主题切换后要用它重绘,库加载失败时要用它还原代码块。
+    var nodes = codes.map(function (code) {
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = code.textContent.trim();   // textContent 会把 &gt; 自动还原成 >
+      div.setAttribute('data-src', div.textContent);
+
+      var block = (code.closest && code.closest('div.highlighter-rouge, div.language-mermaid'))
+        || code.parentNode;                        // 通常就是 <pre>
+      block.parentNode.replaceChild(div, block);
+      return div;
+    });
+
+    function themeName() {
+      return document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'default';
+    }
+
+    // 库加载失败时把图表还原成普通代码块 —— 宁可难看,也不能让内容凭空消失
+    function restoreSources() {
+      nodes.forEach(function (node) {
+        var pre = document.createElement('pre');
+        var code = document.createElement('code');
+        code.className = 'language-mermaid';
+        code.textContent = node.getAttribute('data-src');
+        pre.appendChild(code);
+        if (node.parentNode) node.parentNode.replaceChild(pre, node);
+      });
+    }
+
+    function render() {
+      nodes.forEach(function (node) {
+        node.removeAttribute('data-processed');    // 复位,允许重复渲染
+        node.textContent = node.getAttribute('data-src');
+      });
+
+      window.mermaid.initialize({
+        startOnLoad: false,                        // 由我们手动控制渲染时机
+        theme: themeName(),
+        fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif',
+        securityLevel: 'loose',                    // 图表由本站作者编写,允许 htmlLabels
+        flowchart: { useMaxWidth: true, htmlLabels: true }
+      });
+
+      // v10 起用 run(),旧版回退到 init();suppressErrors 保证一张图出错不影响其余的图
+      var done = window.mermaid.run
+        ? window.mermaid.run({ nodes: nodes, suppressErrors: true })
+        : window.mermaid.init(undefined, nodes);
+
+      return Promise.resolve(done).catch(function () { /* 单图语法错误时静默保留其余图表 */ });
+    }
+
+    // 串行化渲染,避免快速反复切主题时多次渲染互相打断
+    var queue = Promise.resolve();
+    function scheduleRender() {
+      queue = queue.then(render).catch(function () {});
+      return queue;
+    }
+
+    var script = document.createElement('script');
+    script.src = '/assets/js/mermaid.min.js';
+    script.onload = function () {
+      scheduleRender();
+
+      // theme.js 只负责改 <html data-theme>,这里观察它的变化来重绘
+      var last = themeName();
+      new MutationObserver(function () {
+        if (themeName() !== last) {
+          last = themeName();
+          scheduleRender();
+        }
+      }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    };
+    script.onerror = restoreSources;
+    document.head.appendChild(script);
+  })();
+</script>
+
+
+
+    
+  </main>
+
+  <footer class="site-footer">
+  <div class="site-footer-inner">
+    <div class="footer-col footer-brand">
+      <h3 class="footer-title">VoVL的博客</h3>
+      <p class="footer-subtitle">间接性踌躇满志，持续性记录生活。</p>
+      <div class="footer-social">
+        <a href="https://github.com/VoVL773" target="_blank" rel="noopener" aria-label="GitHub" title="GitHub">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12c0 4.42 2.87 8.17 6.84 9.49.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.6.07-.6 1 .07 1.53 1.03 1.53 1.03.89 1.53 2.34 1.09 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.55-1.11-4.55-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.65 0 0 .84-.27 2.75 1.02A9.56 9.56 0 0112 6.8c.85 0 1.71.11 2.51.34 1.91-1.29 2.75-1.02 2.75-1.02.55 1.38.2 2.4.1 2.65.64.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.69-4.57 4.94.36.31.68.92.68 1.85v2.74c0 .27.18.58.69.48A10.01 10.01 0 0022 12c0-5.52-4.48-10-10-10z"/></svg>
+        </a>
+        
+        <a href="https://space.bilibili.com/3546792683637323" target="_blank" rel="noopener" aria-label="Bilibili" title="Bilibili">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M17.813 4.653h.854c1.51.054 2.769.578 3.773 1.574 1.004.995 1.524 2.249 1.56 3.76v7.36c-.036 1.51-.556 2.769-1.56 3.773s-2.262 1.524-3.773 1.56H5.333c-1.51-.036-2.769-.556-3.773-1.56S.036 18.858 0 17.347v-7.36c.036-1.511.556-2.765 1.56-3.76 1.004-.996 2.262-1.52 3.773-1.574h.774l-1.174-1.12a1.234 1.234 0 0 1-.373-.906c0-.356.124-.658.373-.907l.027-.027c.267-.249.573-.373.92-.373.347 0 .653.124.92.373L9.586 4.44c.071.071.134.142.187.213h4.267a.836.836 0 0 1 .16-.213l2.853-2.747c.267-.249.573-.373.92-.373.347 0 .662.151.929.4.267.249.391.551.391.907 0 .355-.124.657-.373.906zM5.333 7.24c-.746.018-1.373.276-1.88.773-.506.498-.769 1.13-.786 1.894v7.52c.017.764.28 1.395.786 1.893.507.498 1.134.756 1.88.773h13.334c.746-.017 1.373-.275 1.88-.773.506-.498.769-1.129.786-1.893v-7.52c-.017-.765-.28-1.396-.786-1.894-.507-.497-1.134-.755-1.88-.773zM8 11.107c.373 0 .684.124.933.373.25.249.383.569.4.96v1.173c-.017.391-.15.711-.4.96-.249.25-.56.374-.933.374s-.684-.125-.933-.374c-.25-.249-.383-.569-.4-.96V12.44c0-.373.129-.689.386-.947.258-.257.574-.386.947-.386zm8 0c.373 0 .684.124.933.373.25.249.383.569.4.96v1.173c-.017.391-.15.711-.4.96-.249.25-.56.374-.933.374s-.684-.125-.933-.374c-.25-.249-.383-.569-.4-.96V12.44c.017-.391.15-.711.4-.96.249-.249.56-.373.933-.373z"/></svg>
+        </a>
+        
+        <a href="mailto:3152398081@qq.com" aria-label="Email" title="Email">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 5L2 7"/></svg>
+        </a>
+        <a href="/feed.xml" aria-label="RSS" title="RSS">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M6.18 15.64a2.18 2.18 0 0 1 2.18 2.18C8.36 19 7.38 20 6.18 20C5 20 4 19 4 17.82a2.18 2.18 0 0 1 2.18-2.18M4 4.44A15.56 15.56 0 0 1 19.56 20h-2.83A12.73 12.73 0 0 0 4 7.27V4.44m0 5.66a9.9 9.9 0 0 1 9.9 9.9h-2.83A7.07 7.07 0 0 0 4 12.93V10.1z"/></svg>
+        </a>
+      </div>
+    </div>
+
+    <div class="footer-col">
+      <h4 class="footer-heading">快速导航</h4>
+      <ul class="footer-links">
+        <li><a href="/">首页</a></li>
+        <li><a href="/posts/">文章</a></li>
+        <li><a href="/projects/">项目</a></li>
+        <li><a href="/tutorials/">教程</a></li>
+        <li><a href="/about/">关于</a></li>
+      </ul>
+    </div>
+
+    <div class="footer-col">
+      <h4 class="footer-heading">技术栈</h4>
+      <ul class="footer-links footer-tech">
+        <li><img class="tech-icon-img" src="/assets/images/technology/ROS2.png" alt="ROS 2"> ROS 2</li>
+        <li><img class="tech-icon-img" src="/assets/images/technology/Python.png" alt="Python"> Python</li>
+        <li><img class="tech-icon-img" src="/assets/images/technology/Opencv.png" alt="OpenCV"> OpenCV</li>
+        <li><img class="tech-icon-img" src="/assets/images/technology/Yolov8.png" alt="YOLOv8"> YOLOv8</li>
+        <li><img class="tech-icon-img" src="/assets/images/technology/Docker.png" alt="Docker"> Docker</li>
+      </ul>
+    </div>
+
+    <div class="footer-col">
+      <h4 class="footer-heading">友情链接</h4>
+      <ul class="footer-links">
+        <li><a href="https://github.com/VoVL773" target="_blank" rel="noopener">GitHub</a></li>
+        <li><a href="mailto:3152398081@qq.com">邮箱</a></li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="footer-bottom">
+    <p>&copy; 2026 VoVL773. All rights reserved.</p>
+  </div>
+</footer>
+
+
+  <!-- 主题切换按钮的交互逻辑(外链,defer 延迟加载,不影响首屏) -->
+  <script src="/assets/js/theme.js" defer></script>
+  <script src="/assets/js/transitions.js" defer></script>
+  <script src="/assets/js/background-fx.js" defer></script>
+</body>
+</html>

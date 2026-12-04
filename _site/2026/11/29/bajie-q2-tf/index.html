@@ -1,0 +1,776 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- 站点图标(Favicon) -->
+  <link rel="icon" type="image/png" href="/assets/images/icon&blanner/favicon.png">
+  <link rel="shortcut icon" href="/assets/images/icon&blanner/favicon.png">
+  <title>
+    从关节角到夹爪位姿：八界杯 Q2 的 TF 坐标变换怎么算 – VoVL的博客
+  </title>
+
+  <!-- ===== 防闪烁脚本(必须内联在 head 早期、CSS 之前)=====
+       作用:在浏览器首次绘制页面前,根据已保存的偏好设置暗色主题。
+       为什么必须内联:外链 JS 会延迟加载,会先闪一下白色再变暗;
+       内联同步脚本在首次绘制前执行,所以不会闪。 -->
+  <script>
+    (function () {
+      var saved = localStorage.getItem('theme');
+      var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+      if (saved === 'dark' || (saved === null && prefersDark)) {
+        document.documentElement.setAttribute('data-theme', 'dark');
+      }
+    })();
+  </script>
+
+  <!-- ===== Banner 预设图列表(由 Jekyll 处理 relative_url,兼容 baseurl)===== -->
+  <script>
+    // 预设图路径用 relative_url 处理,项目站点(baseurl 非空)时也能正确加载。
+    // theme.js 会从 window.bannerPresets 读取列表进行循环切换。
+    window.bannerPresets = [
+      '/assets/images/icon&blanner/0.jpg',
+      '/assets/images/icon&blanner/1.jpg',
+      '/assets/images/icon&blanner/2.jpg'
+    ];
+  </script>
+
+  <link rel="alternate" type="application/rss+xml" title="VoVL的博客" href="/feed.xml">
+
+  <link rel="stylesheet" href="/assets/css/main.css?v=1796389877">
+  
+</head>
+<body>
+  <header class="site-header">
+  <div class="site-header-inner">
+    <a class="site-title" href="/">VoVL的博客</a>
+
+    <nav class="site-nav">
+      <a href="/">首页</a>
+      <a href="/projects/">项目</a>
+      <a href="/tutorials/">教程</a>
+      <a href="/posts/">文章</a>
+      <a href="/about/">关于</a>
+    </nav>
+
+    <!-- 主题切换 + Banner 切换 -->
+    <div class="header-actions">
+      <button id="banner-toggle" class="banner-toggle" aria-label="切换 Banner 图片" title="切换 Banner 图片" type="button">
+        <img src="/assets/images/icons/banner.png" alt="切换 Banner">
+      </button>
+      <button id="theme-toggle" class="theme-toggle" aria-label="切换主题" type="button">
+        <img src="/assets/images/icons/moon.png" alt="切换主题">
+      </button>
+    </div>
+  </div>
+</header>
+
+
+  <main class="site-main">
+    <div class="post-layout">
+  <article class="post">
+    <header class="post-header">
+      <h1 class="post-title">从关节角到夹爪位姿：八界杯 Q2 的 TF 坐标变换怎么算</h1>
+      <time class="post-date">2026-11-29</time>
+    </header>
+
+    <div class="post-content">
+      <p>Q1 讲“怎么动”，Q2 讲“怎么算”。</p>
+
+<p>Q2 的输入很克制：一组关节角，加一个物体在底盘坐标系下的位姿；输出也只有两个——<strong>夹爪在底盘下的位姿</strong>，以及<strong>物体在夹爪坐标系下的位姿</strong>。但它恰好对应坐标变换里最容易混淆的两件事：正向运动学，和换一个观察者。</p>
+
+<p>这篇按队内技术分享《从一条状态到一个旋转矩阵》的 Q2 部分整理：先把 URDF 读成一条链，再把每一级“安装 + 运动”乘起来，最后用逆变换把视角从底盘移到夹爪。文中保留一组数值复算，作为检查链表和方向的标尺。</p>
+
+<h2 id="一两问本质是同一个矩阵">一、两问，本质是同一个矩阵</h2>
+
+<p>先把三个坐标系说清楚：</p>
+
+<ul>
+  <li><code class="language-plaintext highlighter-rouge">B</code>：底盘 <code class="language-plaintext highlighter-rouge">base_footprint</code>；</li>
+  <li><code class="language-plaintext highlighter-rouge">G</code>：夹爪抓取参考系 <code class="language-plaintext highlighter-rouge">objects_link</code>；</li>
+  <li><code class="language-plaintext highlighter-rouge">O</code>：场景里的物体。</li>
+</ul>
+
+<p>一个 4×4 齐次变换 <code class="language-plaintext highlighter-rouge">T</code> 的作用，是把<strong>子坐标系</strong>里的坐标换算到<strong>父坐标系</strong>。题目要的两条答案是：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>输出字段</th>
+      <th>数学含义</th>
+      <th>怎么来</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">objects_link_in_base_footprint</code></td>
+      <td><code class="language-plaintext highlighter-rouge">B_T_G</code></td>
+      <td>正向运动学：沿 TF 链从底盘乘到夹爪</td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">scene_object_in_objects_link</code></td>
+      <td><code class="language-plaintext highlighter-rouge">G_T_O</code></td>
+      <td>先由输入构造 <code class="language-plaintext highlighter-rouge">B_T_O</code>，再左乘 <code class="language-plaintext highlighter-rouge">B_T_G</code> 的逆</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>第二行就是整道题的核心：</p>
+
+<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>G_T_O = (B_T_G)⁻¹ · B_T_O
+</code></pre></div></div>
+
+<p>它不是“把物体坐标减去夹爪坐标”。位置相减只在两个坐标系姿态完全一致时才对；只要夹爪带一点旋转，减出来的数就没有几何意义。后面会用零位数据量一下，这个错误能有多大。</p>
+
+<h2 id="二读链让-urdf-自己说">二、读链：让 URDF 自己说</h2>
+
+<p>URDF 里的关节是一棵父→子的树。要求 <code class="language-plaintext highlighter-rouge">base_footprint</code> 到 <code class="language-plaintext highlighter-rouge">objects_link</code> 的变换，不需要手抄每一段，直接从末端 <code class="language-plaintext highlighter-rouge">objects_link</code> 沿 <code class="language-plaintext highlighter-rouge">parent</code> 往回走，走到 <code class="language-plaintext highlighter-rouge">base_footprint</code>，再把顺序反过来。</p>
+
+<p>先看一段 URDF 原文。<code class="language-plaintext highlighter-rouge">joint5</code> 连接 <code class="language-plaintext highlighter-rouge">arm4_link</code> 和 <code class="language-plaintext highlighter-rouge">arm5_link</code>：</p>
+
+<div class="language-xml highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="nt">&lt;joint</span> <span class="na">name=</span><span class="s">"joint5"</span> <span class="na">type=</span><span class="s">"revolute"</span><span class="nt">&gt;</span>
+  <span class="nt">&lt;origin</span> <span class="na">rpy=</span><span class="s">"0 0 0"</span> <span class="na">xyz=</span><span class="s">"0.3251 0.0428 0"</span><span class="nt">/&gt;</span>
+  <span class="nt">&lt;parent</span> <span class="na">link=</span><span class="s">"arm4_link"</span><span class="nt">/&gt;</span>
+  <span class="nt">&lt;child</span> <span class="na">link=</span><span class="s">"arm5_link"</span><span class="nt">/&gt;</span>
+  <span class="nt">&lt;axis</span> <span class="na">xyz=</span><span class="s">"0 -1 0"</span><span class="nt">/&gt;</span>
+<span class="nt">&lt;/joint&gt;</span>
+</code></pre></div></div>
+
+<p>这里四个信息缺一不可：<code class="language-plaintext highlighter-rouge">type</code> 决定关节怎么动；<code class="language-plaintext highlighter-rouge">origin xyz/rpy</code> 是子坐标系在父坐标系里的安装位置和姿态；<code class="language-plaintext highlighter-rouge">axis</code> 是转动或移动的方向。</p>
+
+<p>解析成一张表，再倒着走一条链：</p>
+
+<div class="language-python highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="kn">import</span> <span class="n">xml.etree.ElementTree</span> <span class="k">as</span> <span class="n">ET</span>
+<span class="kn">import</span> <span class="n">numpy</span> <span class="k">as</span> <span class="n">np</span>
+
+
+<span class="k">def</span> <span class="nf">_vec</span><span class="p">(</span><span class="n">node</span><span class="p">,</span> <span class="n">attr</span><span class="p">,</span> <span class="n">default</span><span class="o">=</span><span class="p">(</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">)):</span>
+    <span class="k">if</span> <span class="n">node</span> <span class="ow">is</span> <span class="bp">None</span> <span class="ow">or</span> <span class="n">node</span><span class="p">.</span><span class="nf">get</span><span class="p">(</span><span class="n">attr</span><span class="p">)</span> <span class="ow">is</span> <span class="bp">None</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">np</span><span class="p">.</span><span class="nf">array</span><span class="p">(</span><span class="n">default</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">np</span><span class="p">.</span><span class="nf">array</span><span class="p">([</span><span class="nf">float</span><span class="p">(</span><span class="n">v</span><span class="p">)</span> <span class="k">for</span> <span class="n">v</span> <span class="ow">in</span> <span class="n">node</span><span class="p">.</span><span class="nf">get</span><span class="p">(</span><span class="n">attr</span><span class="p">).</span><span class="nf">split</span><span class="p">()],</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span>
+
+
+<span class="k">def</span> <span class="nf">load_joints</span><span class="p">(</span><span class="n">path</span><span class="p">):</span>
+    <span class="sh">"""</span><span class="s">返回 {关节名: {type, parent, child, xyz, rpy, axis}}。</span><span class="sh">"""</span>
+    <span class="n">joints</span> <span class="o">=</span> <span class="p">{}</span>
+    <span class="k">for</span> <span class="n">joint</span> <span class="ow">in</span> <span class="n">ET</span><span class="p">.</span><span class="nf">parse</span><span class="p">(</span><span class="n">path</span><span class="p">).</span><span class="nf">getroot</span><span class="p">().</span><span class="nf">findall</span><span class="p">(</span><span class="sh">"</span><span class="s">joint</span><span class="sh">"</span><span class="p">):</span>
+        <span class="n">origin</span> <span class="o">=</span> <span class="n">joint</span><span class="p">.</span><span class="nf">find</span><span class="p">(</span><span class="sh">"</span><span class="s">origin</span><span class="sh">"</span><span class="p">)</span>
+        <span class="n">axis</span> <span class="o">=</span> <span class="n">joint</span><span class="p">.</span><span class="nf">find</span><span class="p">(</span><span class="sh">"</span><span class="s">axis</span><span class="sh">"</span><span class="p">)</span>
+        <span class="n">parent</span> <span class="o">=</span> <span class="n">joint</span><span class="p">.</span><span class="nf">find</span><span class="p">(</span><span class="sh">"</span><span class="s">parent</span><span class="sh">"</span><span class="p">)</span>
+        <span class="n">child</span> <span class="o">=</span> <span class="n">joint</span><span class="p">.</span><span class="nf">find</span><span class="p">(</span><span class="sh">"</span><span class="s">child</span><span class="sh">"</span><span class="p">)</span>
+        <span class="n">name</span> <span class="o">=</span> <span class="n">joint</span><span class="p">.</span><span class="nf">get</span><span class="p">(</span><span class="sh">"</span><span class="s">name</span><span class="sh">"</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">parent</span> <span class="ow">is</span> <span class="bp">None</span> <span class="ow">or</span> <span class="n">child</span> <span class="ow">is</span> <span class="bp">None</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="nc">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="sh">"</span><span class="s">关节 </span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s"> 缺少 parent 或 child</span><span class="sh">"</span><span class="p">)</span>
+        <span class="n">joints</span><span class="p">[</span><span class="n">name</span><span class="p">]</span> <span class="o">=</span> <span class="p">{</span>
+            <span class="sh">"</span><span class="s">type</span><span class="sh">"</span><span class="p">:</span> <span class="n">joint</span><span class="p">.</span><span class="nf">get</span><span class="p">(</span><span class="sh">"</span><span class="s">type</span><span class="sh">"</span><span class="p">),</span>
+            <span class="sh">"</span><span class="s">parent</span><span class="sh">"</span><span class="p">:</span> <span class="n">parent</span><span class="p">.</span><span class="nf">get</span><span class="p">(</span><span class="sh">"</span><span class="s">link</span><span class="sh">"</span><span class="p">),</span>
+            <span class="sh">"</span><span class="s">child</span><span class="sh">"</span><span class="p">:</span> <span class="n">child</span><span class="p">.</span><span class="nf">get</span><span class="p">(</span><span class="sh">"</span><span class="s">link</span><span class="sh">"</span><span class="p">),</span>
+            <span class="sh">"</span><span class="s">xyz</span><span class="sh">"</span><span class="p">:</span> <span class="nf">_vec</span><span class="p">(</span><span class="n">origin</span><span class="p">,</span> <span class="sh">"</span><span class="s">xyz</span><span class="sh">"</span><span class="p">),</span>
+            <span class="sh">"</span><span class="s">rpy</span><span class="sh">"</span><span class="p">:</span> <span class="nf">_vec</span><span class="p">(</span><span class="n">origin</span><span class="p">,</span> <span class="sh">"</span><span class="s">rpy</span><span class="sh">"</span><span class="p">),</span>
+            <span class="sh">"</span><span class="s">axis</span><span class="sh">"</span><span class="p">:</span> <span class="nf">_vec</span><span class="p">(</span><span class="n">axis</span><span class="p">,</span> <span class="sh">"</span><span class="s">xyz</span><span class="sh">"</span><span class="p">,</span> <span class="p">(</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">)),</span>
+        <span class="p">}</span>
+    <span class="k">return</span> <span class="n">joints</span>
+
+
+<span class="k">def</span> <span class="nf">build_chain</span><span class="p">(</span><span class="n">joints</span><span class="p">,</span> <span class="n">leaf</span><span class="o">=</span><span class="sh">"</span><span class="s">objects_link</span><span class="sh">"</span><span class="p">,</span> <span class="n">root</span><span class="o">=</span><span class="sh">"</span><span class="s">base_footprint</span><span class="sh">"</span><span class="p">):</span>
+    <span class="sh">"""</span><span class="s">从 leaf 沿 parent 回溯到 root，返回 root -&gt; leaf 的关节名列表。</span><span class="sh">"""</span>
+    <span class="n">joint_of_child</span> <span class="o">=</span> <span class="p">{</span><span class="n">j</span><span class="p">[</span><span class="sh">"</span><span class="s">child</span><span class="sh">"</span><span class="p">]:</span> <span class="n">name</span> <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">j</span> <span class="ow">in</span> <span class="n">joints</span><span class="p">.</span><span class="nf">items</span><span class="p">()}</span>
+    <span class="n">chain</span> <span class="o">=</span> <span class="p">[]</span>
+    <span class="n">link</span> <span class="o">=</span> <span class="n">leaf</span>
+    <span class="k">while</span> <span class="n">link</span> <span class="o">!=</span> <span class="n">root</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">link</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">joint_of_child</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="nc">KeyError</span><span class="p">(</span><span class="sa">f</span><span class="sh">"</span><span class="si">{</span><span class="n">link</span><span class="si">}</span><span class="s"> 不在 URDF 树里</span><span class="sh">"</span><span class="p">)</span>
+        <span class="n">name</span> <span class="o">=</span> <span class="n">joint_of_child</span><span class="p">[</span><span class="n">link</span><span class="p">]</span>
+        <span class="n">chain</span><span class="p">.</span><span class="nf">append</span><span class="p">(</span><span class="n">name</span><span class="p">)</span>
+        <span class="n">link</span> <span class="o">=</span> <span class="n">joints</span><span class="p">[</span><span class="n">name</span><span class="p">][</span><span class="sh">"</span><span class="s">parent</span><span class="sh">"</span><span class="p">]</span>
+    <span class="k">return</span> <span class="n">chain</span><span class="p">[::</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span>
+</code></pre></div></div>
+
+<p><code class="language-plaintext highlighter-rouge">joint_of_child</code> 把“子 link”映射到“连接它的关节”，于是可以一路从 <code class="language-plaintext highlighter-rouge">objects_link</code> 倒推到根；<code class="language-plaintext highlighter-rouge">chain[::-1]</code> 再把倒着收集的顺序翻回来。如果模型是 xacro，先把宏展开成 URDF 再交给 <code class="language-plaintext highlighter-rouge">ET.parse</code>，不要直接拿 <code class="language-plaintext highlighter-rouge">.xacro</code> 当 XML 解析。</p>
+
+<p>这条链打印出来是 12 段，但只有 7 段真的在动：</p>
+
+<ul>
+  <li>5 段 <code class="language-plaintext highlighter-rouge">fixed</code>：安装死数，跟输入无关；</li>
+  <li>1 段 <code class="language-plaintext highlighter-rouge">prismatic</code>：<code class="language-plaintext highlighter-rouge">lift_joint</code>，只沿 z 平移，行程 0 到 0.44 米；</li>
+  <li>6 段 <code class="language-plaintext highlighter-rouge">revolute</code>：<code class="language-plaintext highlighter-rouge">joint1</code> 到 <code class="language-plaintext highlighter-rouge">joint6</code>，吃六个关节角。</li>
+</ul>
+
+<p><img src="/assets/images/2026_11_29/fig-chain.png" alt="base_footprint 到 objects_link 的 12 段链" /></p>
+
+<p><em>图 1 · base_footprint 到 objects_link 的完整链。绿色是唯一的移动关节，蓝色是六个转动关节，灰色是固定安装。</em></p>
+
+<p>输入里的十个关节中，<code class="language-plaintext highlighter-rouge">pitch_joint</code> 在头部云台上，<strong>根本不在夹爪这条链上</strong>；两个手指关节 <code class="language-plaintext highlighter-rouge">arm_finger_joint1/2</code> 也不影响 <code class="language-plaintext highlighter-rouge">objects_link</code> 的位置。它们出现在 <code class="language-plaintext highlighter-rouge">joint_state</code> 里，只是为了让状态完整。如果把 <code class="language-plaintext highlighter-rouge">pitch_joint</code> 也乘进链里，答案会莫名其妙地偏。</p>
+
+<p>调参之前先看链，也能省很多试错。固定其余关节，只让一个关节从 0 变到目标值，看末端位置动了多少：</p>
+
+<p><img src="/assets/images/2026_11_29/fig-joint.png" alt="单关节对末端位置的影响" /></p>
+
+<p><em>图 2 · 每次只动一个关节时，末端 objects_link 位置位移的模长。</em></p>
+
+<ul>
+  <li><code class="language-plaintext highlighter-rouge">lift_joint</code> 是唯一纯平移关节：输入 +0.1 米，末端精确 +0.1 米，姿态不变；</li>
+  <li><code class="language-plaintext highlighter-rouge">joint2</code> 一动，末端跑 29 厘米；<code class="language-plaintext highlighter-rouge">joint3</code> 次之，约 19.6 厘米；关节越靠近根部，杠杆越长；</li>
+  <li><code class="language-plaintext highlighter-rouge">joint6</code> 的位置分量为零：它绕自身 z 轴自转，只改姿态，不改位置。如果它让末端动了，几乎肯定是 axis 或安装 rpy 写错了。</li>
+</ul>
+
+<h2 id="三正运动学每一级都是安装--运动">三、正运动学：每一级都是“安装 + 运动”</h2>
+
+<p>从 <code class="language-plaintext highlighter-rouge">base_footprint</code> 出发，初始位置 <code class="language-plaintext highlighter-rouge">t = 0</code>，姿态 <code class="language-plaintext highlighter-rouge">R = I</code>。沿链每走一级，做两件事：</p>
+
+<ol>
+  <li><strong>安装</strong>：把子坐标系按 <code class="language-plaintext highlighter-rouge">origin xyz</code> 平移，再按 <code class="language-plaintext highlighter-rouge">origin rpy</code> 旋转；</li>
+  <li><strong>运动</strong>：<code class="language-plaintext highlighter-rouge">revolute</code> 绕 <code class="language-plaintext highlighter-rouge">axis</code> 转当前关节角；<code class="language-plaintext highlighter-rouge">prismatic</code> 沿 <code class="language-plaintext highlighter-rouge">axis</code> 平移；<code class="language-plaintext highlighter-rouge">fixed</code> 没有运动项。</li>
+</ol>
+
+<p>写成公式：</p>
+
+<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>安装：t ← t + R · xyz
+      R ← R · R_rpy
+
+转动：R ← R · Rot(axis, q)
+移动：t ← t + R · (axis · q)
+</code></pre></div></div>
+
+<p>注意顺序：<code class="language-plaintext highlighter-rouge">xyz</code> 是在<strong>父坐标系</strong>里量的，所以要用<strong>更新前</strong>的 <code class="language-plaintext highlighter-rouge">R</code> 把它转到当前坐标系；<code class="language-plaintext highlighter-rouge">R_rpy</code> 是右乘，表示在子坐标系里继续转。<code class="language-plaintext highlighter-rouge">axis</code> 也定义在关节坐标系里，所以转动/移动都要右乘，移动则是右乘之后再平移。</p>
+
+<p>整条链连乘起来就是：</p>
+
+<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>B_T_G = T_1 · T_2 · T_3 ⋯ T_n
+</code></pre></div></div>
+
+<p>代码可以写得很短：</p>
+
+<div class="language-python highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="k">def</span> <span class="nf">axis_angle_R</span><span class="p">(</span><span class="n">axis</span><span class="p">,</span> <span class="n">q</span><span class="p">):</span>
+    <span class="sh">"""</span><span class="s">Rodrigues：绕单位轴 axis 转 q 弧度。</span><span class="sh">"""</span>
+    <span class="n">axis</span> <span class="o">=</span> <span class="n">np</span><span class="p">.</span><span class="nf">asarray</span><span class="p">(</span><span class="n">axis</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span>
+    <span class="n">n</span> <span class="o">=</span> <span class="n">np</span><span class="p">.</span><span class="n">linalg</span><span class="p">.</span><span class="nf">norm</span><span class="p">(</span><span class="n">axis</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">n</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">np</span><span class="p">.</span><span class="nf">eye</span><span class="p">(</span><span class="mi">3</span><span class="p">)</span>
+    <span class="n">x</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="n">z</span> <span class="o">=</span> <span class="n">axis</span> <span class="o">/</span> <span class="n">n</span>
+    <span class="n">K</span> <span class="o">=</span> <span class="n">np</span><span class="p">.</span><span class="nf">array</span><span class="p">([[</span><span class="mf">0.0</span><span class="p">,</span> <span class="o">-</span><span class="n">z</span><span class="p">,</span> <span class="n">y</span><span class="p">],</span>
+                  <span class="p">[</span><span class="n">z</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="o">-</span><span class="n">x</span><span class="p">],</span>
+                  <span class="p">[</span><span class="o">-</span><span class="n">y</span><span class="p">,</span> <span class="n">x</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">]])</span>
+    <span class="k">return</span> <span class="n">np</span><span class="p">.</span><span class="nf">eye</span><span class="p">(</span><span class="mi">3</span><span class="p">)</span> <span class="o">+</span> <span class="n">np</span><span class="p">.</span><span class="nf">sin</span><span class="p">(</span><span class="n">q</span><span class="p">)</span> <span class="o">*</span> <span class="n">K</span> <span class="o">+</span> <span class="p">(</span><span class="mf">1.0</span> <span class="o">-</span> <span class="n">np</span><span class="p">.</span><span class="nf">cos</span><span class="p">(</span><span class="n">q</span><span class="p">))</span> <span class="o">*</span> <span class="p">(</span><span class="n">K</span> <span class="o">@</span> <span class="n">K</span><span class="p">)</span>
+
+
+<span class="k">def</span> <span class="nf">rpy_to_R</span><span class="p">(</span><span class="n">roll</span><span class="p">,</span> <span class="n">pitch</span><span class="p">,</span> <span class="n">yaw</span><span class="p">):</span>
+    <span class="sh">"""</span><span class="s">URDF 的固定轴 rpy：先 X，再 Y，最后 Z。</span><span class="sh">"""</span>
+    <span class="nf">return </span><span class="p">(</span><span class="nf">axis_angle_R</span><span class="p">([</span><span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">],</span> <span class="n">yaw</span><span class="p">)</span>
+            <span class="o">@</span> <span class="nf">axis_angle_R</span><span class="p">([</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">0</span><span class="p">],</span> <span class="n">pitch</span><span class="p">)</span>
+            <span class="o">@</span> <span class="nf">axis_angle_R</span><span class="p">([</span><span class="mi">1</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">],</span> <span class="n">roll</span><span class="p">))</span>
+
+
+<span class="k">def</span> <span class="nf">forward</span><span class="p">(</span><span class="n">joints</span><span class="p">,</span> <span class="n">chain</span><span class="p">,</span> <span class="n">q</span><span class="p">):</span>
+    <span class="sh">"""</span><span class="s">返回 base_footprint -&gt; objects_link 的 4x4 变换。</span><span class="sh">"""</span>
+    <span class="n">R</span> <span class="o">=</span> <span class="n">np</span><span class="p">.</span><span class="nf">eye</span><span class="p">(</span><span class="mi">3</span><span class="p">)</span>
+    <span class="n">t</span> <span class="o">=</span> <span class="n">np</span><span class="p">.</span><span class="nf">zeros</span><span class="p">(</span><span class="mi">3</span><span class="p">)</span>
+    <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">chain</span><span class="p">:</span>
+        <span class="n">j</span> <span class="o">=</span> <span class="n">joints</span><span class="p">[</span><span class="n">name</span><span class="p">]</span>
+
+        <span class="c1"># 1. 安装：先平移，再旋转
+</span>        <span class="n">t</span> <span class="o">=</span> <span class="n">t</span> <span class="o">+</span> <span class="n">R</span> <span class="o">@</span> <span class="n">j</span><span class="p">[</span><span class="sh">"</span><span class="s">xyz</span><span class="sh">"</span><span class="p">]</span>
+        <span class="n">R</span> <span class="o">=</span> <span class="n">R</span> <span class="o">@</span> <span class="nf">rpy_to_R</span><span class="p">(</span><span class="o">*</span><span class="n">j</span><span class="p">[</span><span class="sh">"</span><span class="s">rpy</span><span class="sh">"</span><span class="p">])</span>
+
+        <span class="c1"># 2. 运动：关节角只作用在当前关节上
+</span>        <span class="n">qi</span> <span class="o">=</span> <span class="n">q</span><span class="p">.</span><span class="nf">get</span><span class="p">(</span><span class="n">name</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">j</span><span class="p">[</span><span class="sh">"</span><span class="s">type</span><span class="sh">"</span><span class="p">]</span> <span class="o">==</span> <span class="sh">"</span><span class="s">prismatic</span><span class="sh">"</span><span class="p">:</span>
+            <span class="n">t</span> <span class="o">=</span> <span class="n">t</span> <span class="o">+</span> <span class="n">R</span> <span class="o">@</span> <span class="p">(</span><span class="n">j</span><span class="p">[</span><span class="sh">"</span><span class="s">axis</span><span class="sh">"</span><span class="p">]</span> <span class="o">*</span> <span class="n">qi</span><span class="p">)</span>
+        <span class="k">elif</span> <span class="n">j</span><span class="p">[</span><span class="sh">"</span><span class="s">type</span><span class="sh">"</span><span class="p">]</span> <span class="ow">in</span> <span class="p">(</span><span class="sh">"</span><span class="s">revolute</span><span class="sh">"</span><span class="p">,</span> <span class="sh">"</span><span class="s">continuous</span><span class="sh">"</span><span class="p">):</span>
+            <span class="n">R</span> <span class="o">=</span> <span class="n">R</span> <span class="o">@</span> <span class="nf">axis_angle_R</span><span class="p">(</span><span class="n">j</span><span class="p">[</span><span class="sh">"</span><span class="s">axis</span><span class="sh">"</span><span class="p">],</span> <span class="n">qi</span><span class="p">)</span>
+
+    <span class="n">T</span> <span class="o">=</span> <span class="n">np</span><span class="p">.</span><span class="nf">eye</span><span class="p">(</span><span class="mi">4</span><span class="p">)</span>
+    <span class="n">T</span><span class="p">[:</span><span class="mi">3</span><span class="p">,</span> <span class="p">:</span><span class="mi">3</span><span class="p">]</span> <span class="o">=</span> <span class="n">R</span>
+    <span class="n">T</span><span class="p">[:</span><span class="mi">3</span><span class="p">,</span> <span class="mi">3</span><span class="p">]</span> <span class="o">=</span> <span class="n">t</span>
+    <span class="k">return</span> <span class="n">T</span>
+</code></pre></div></div>
+
+<p><code class="language-plaintext highlighter-rouge">fixed</code> 分支不需要写：它没有运动项，但上面的安装步骤不能跳过。<code class="language-plaintext highlighter-rouge">q.get(name, 0.0)</code> 让固定关节和未提供的关节自然取 0。</p>
+
+<h3 id="先跑零位再谈逆变换">先跑零位，再谈逆变换</h3>
+
+<p>把所有活动关节设为 0，<code class="language-plaintext highlighter-rouge">forward</code> 得到 <code class="language-plaintext highlighter-rouge">objects_link</code> 在底盘下的位置：</p>
+
+<div class="language-python highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="n">T</span> <span class="o">=</span> <span class="nf">forward</span><span class="p">(</span><span class="n">joints</span><span class="p">,</span> <span class="n">chain</span><span class="p">,</span> <span class="p">{})</span>
+<span class="nf">print</span><span class="p">(</span><span class="n">T</span><span class="p">[:</span><span class="mi">3</span><span class="p">,</span> <span class="mi">3</span><span class="p">])</span>
+<span class="c1"># [1.103715, -0.062685, 0.629136]
+</span></code></pre></div></div>
+
+<p><img src="/assets/images/2026_11_29/fig-fk.png" alt="零位逐段累计位置" /></p>
+
+<p><em>图 3 · 所有关节角为 0 时，沿链逐段累计的 x 与 z。z 从 arm_base 到 arm5 一直平在 0.5527，说明这几段在水平方向延伸。</em></p>
+
+<p>这个 <code class="language-plaintext highlighter-rouge">[1.103715, -0.062685, 0.629136]</code> 和官方 <code class="language-plaintext highlighter-rouge">demo_zero</code> 的平移逐位对上，是链表写对的第一道自检。<strong>先别急着算逆变换，先确认正变换能复现官方示例。</strong></p>
+
+<p>姿态那边还有一个值得记一笔的细节：官方答案的 <code class="language-plaintext highlighter-rouge">rpy</code> 第二分量是 <code class="language-plaintext highlighter-rouge">0.000832</code> 弧度（约 0.0477°），不是严格的 0。它不是数值噪声，而是 URDF 里两处“差一点点”的直角叠出来的：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>两处安装角</th>
+      <th>差值</th>
+      <th>折算</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">arm5_link → arm6_link</code> 的 <code class="language-plaintext highlighter-rouge">rpy=[0, 1.5708, 0]</code> 与 <code class="language-plaintext highlighter-rouge">gripper_link → objects_link</code> 的 <code class="language-plaintext highlighter-rouge">rpy=[0, -1.57, 0]</code></td>
+      <td>0.0008 rad</td>
+      <td>0.0458°</td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">lift_link → arm_base_link</code> 的 <code class="language-plaintext highlighter-rouge">1.5708</code> 与 <code class="language-plaintext highlighter-rouge">joint1</code> 的 <code class="language-plaintext highlighter-rouge">-1.570768</code></td>
+      <td>0.000032 rad</td>
+      <td>0.0018°</td>
+    </tr>
+    <tr>
+      <td>合计</td>
+      <td>0.000832 rad</td>
+      <td>0.0477°</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>所以，如果你的实现给出严格的 0，说明某一段的安装 rpy 被当成 0 跳过了；如果给出别的数，多半是旋转顺序或 axis 符号用错了。这个小数不是“答案不干净”，它恰好是 URDF 里真实安装误差的指纹。</p>
+
+<h2 id="四rpy为什么是-rz--ry--rx">四、RPY：为什么是 Rz · Ry · Rx</h2>
+
+<p>URDF 的 <code class="language-plaintext highlighter-rouge">rpy</code> 是<strong>固定轴</strong>的 roll、pitch、yaw：先绕固定 X 轴转 roll，再绕固定 Y 轴转 pitch，最后绕固定 Z 轴转 yaw。三个旋转不能相加，只能按顺序乘：</p>
+
+<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>R = Rz(yaw) · Ry(pitch) · Rx(roll)
+</code></pre></div></div>
+
+<p>为什么不能直接 <code class="language-plaintext highlighter-rouge">roll + pitch + yaw</code>？因为旋转不可交换。先滚转再俯仰，和先俯仰再滚转，最终姿态不同；角度相加等于假设三个旋转互不影响，这个假设在三维里不成立。</p>
+
+<p>代码里不要手填九个元素，三次生成 + 两次连乘就够了：</p>
+
+<div class="language-python highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="n">R</span> <span class="o">=</span> <span class="p">(</span><span class="nf">axis_angle_R</span><span class="p">([</span><span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">],</span> <span class="n">yaw</span><span class="p">)</span>
+     <span class="o">@</span> <span class="nf">axis_angle_R</span><span class="p">([</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">0</span><span class="p">],</span> <span class="n">pitch</span><span class="p">)</span>
+     <span class="o">@</span> <span class="nf">axis_angle_R</span><span class="p">([</span><span class="mi">1</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">],</span> <span class="n">roll</span><span class="p">))</span>
+</code></pre></div></div>
+
+<p>这个顺序也解释了为什么后面求逆可以偷懒：旋转矩阵是正交矩阵，三列就是新坐标系的三个基矢，满足：</p>
+
+<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>Rᵀ · R = I    →    R⁻¹ = Rᵀ
+</code></pre></div></div>
+
+<p>平移不能这么偷懒，下一节会看到。</p>
+
+<p>如果你用 scipy 做对照，<code class="language-plaintext highlighter-rouge">Rotation.from_euler("xyz", [roll, pitch, yaw])</code> 对应固定轴 XYZ，和 URDF 一致；写成大写的 <code class="language-plaintext highlighter-rouge">"XYZ"</code> 则是内旋欧拉角，数值会不同，但描述的是同一个姿态。拿着大写版本去和官方答案比，会“看起来错了”。</p>
+
+<h2 id="五求逆不是取负是换观察者">五、求逆：不是取负，是换观察者</h2>
+
+<p>第二问要的是物体在夹爪坐标系里的位姿。已知：</p>
+
+<ul>
+  <li><code class="language-plaintext highlighter-rouge">B_T_G</code>：夹爪在底盘下的位姿；</li>
+  <li><code class="language-plaintext highlighter-rouge">B_T_O</code>：物体在底盘下的位姿。</li>
+</ul>
+
+<p>要求 <code class="language-plaintext highlighter-rouge">G_T_O</code>，就是把观察者从底盘换到夹爪：</p>
+
+<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>G_T_O = (B_T_G)⁻¹ · B_T_O
+</code></pre></div></div>
+
+<p>这里的“逆”不是把平移取负。对刚体变换：</p>
+
+<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>T = [ R  t ]        T⁻¹ = [ Rᵀ  -Rᵀt ]
+    [ 0  1 ]                [ 0     1  ]
+</code></pre></div></div>
+
+<p>旋转部分取转置，平移部分要先旋转再取负：</p>
+
+<div class="language-python highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="k">def</span> <span class="nf">invert</span><span class="p">(</span><span class="n">T</span><span class="p">):</span>
+    <span class="n">R</span> <span class="o">=</span> <span class="n">T</span><span class="p">[:</span><span class="mi">3</span><span class="p">,</span> <span class="p">:</span><span class="mi">3</span><span class="p">]</span>
+    <span class="n">t</span> <span class="o">=</span> <span class="n">T</span><span class="p">[:</span><span class="mi">3</span><span class="p">,</span> <span class="mi">3</span><span class="p">]</span>
+    <span class="n">Ti</span> <span class="o">=</span> <span class="n">np</span><span class="p">.</span><span class="nf">eye</span><span class="p">(</span><span class="mi">4</span><span class="p">)</span>
+    <span class="n">Ti</span><span class="p">[:</span><span class="mi">3</span><span class="p">,</span> <span class="p">:</span><span class="mi">3</span><span class="p">]</span> <span class="o">=</span> <span class="n">R</span><span class="p">.</span><span class="n">T</span>
+    <span class="n">Ti</span><span class="p">[:</span><span class="mi">3</span><span class="p">,</span> <span class="mi">3</span><span class="p">]</span> <span class="o">=</span> <span class="o">-</span><span class="n">R</span><span class="p">.</span><span class="n">T</span> <span class="o">@</span> <span class="n">t</span>
+    <span class="k">return</span> <span class="n">Ti</span>
+</code></pre></div></div>
+
+<p>为什么不能直接 <code class="language-plaintext highlighter-rouge">-t</code>？因为 <code class="language-plaintext highlighter-rouge">t</code> 写在底盘坐标系里，换到夹爪坐标系时，得先用 <code class="language-plaintext highlighter-rouge">Rᵀ</code> 把它转过去，再取负。只取负等于假设夹爪和底盘同向，零位下就会差 0.77 米。</p>
+
+<p>用同一组零位数据，物体在底盘下取 <code class="language-plaintext highlighter-rouge">[0.5, -0.5, 0.3]</code>，三种算法的结果：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>算法</th>
+      <th>零位下算出的物体坐标 (m)</th>
+      <th>与正确答案的距离</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>正确（用逆变换）</td>
+      <td>-0.6034, -0.4373, -0.3296</td>
+      <td>0.0000</td>
+    </tr>
+    <tr>
+      <td>直接相减（忽略旋转）</td>
+      <td>-0.6037, -0.4373, -0.3291</td>
+      <td>0.7662 m</td>
+    </tr>
+    <tr>
+      <td>用正变换 <code class="language-plaintext highlighter-rouge">B_T_G</code></td>
+      <td>1.6040, -0.5627, 0.9287</td>
+      <td>2.5440 m</td>
+    </tr>
+  </tbody>
+</table>
+
+<p><img src="/assets/images/2026_11_29/fig-inverse.png" alt="逆变换三种算法的误差" /></p>
+
+<p><em>图 4 · 上：三种关节状态下“用正变换代替逆”的偏差；下：零位下三种算法的实算结果。</em></p>
+
+<p>“直接相减”看起来 x、y 还挺接近，z 却差了 0.77 米，因为 <code class="language-plaintext highlighter-rouge">objects_link</code> 零位还带着 <code class="language-plaintext highlighter-rouge">[0, -1.57, 0]</code> 的安装旋转。只要姿态不是单位阵，位置相减就必错。</p>
+
+<p>“用正变换”错得更彻底：夹爪在底盘前方 1.1 米，正变换会把物体甩到身后 1.6 米处，误差 2.5 米。任何可视化都能一眼看出，但如果只做数值比对而没做可视化，这类错误会一直藏在答案里。</p>
+
+<p>换个说法：<strong>位置不是物体的绝对属性，而是“物体 + 观察者”的联合属性</strong>。同一杯水，我站在它前面，它在我前面一米；我绕到它身后，它就在我身后一米。物体没动，变的是观察者。逆变换就是把视角从底盘移到夹爪。</p>
+
+<h2 id="六在-ros-2-里把乘法交给-tf2">六、在 ROS 2 里，把乘法交给 tf2</h2>
+
+<p>离线算一遍是为了理解，正式实现应该交给 tf2。<code class="language-plaintext highlighter-rouge">robot_state_publisher</code> 已经把 URDF 展开、把 <code class="language-plaintext highlighter-rouge">/joint_states</code> 和静态 TF 融合成完整的 TF 树了，自己再算一遍等于重复劳动，还多一份出错的机会。</p>
+
+<p>官方参考实现的做法是三步：</p>
+
+<div class="language-python highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="c1"># 1. 正变换：直接查 TF
+</span><span class="n">transform</span> <span class="o">=</span> <span class="n">self</span><span class="p">.</span><span class="n">tf_buffer</span><span class="p">.</span><span class="nf">lookup_transform</span><span class="p">(</span>
+    <span class="sh">"</span><span class="s">base_footprint</span><span class="sh">"</span><span class="p">,</span> <span class="sh">"</span><span class="s">objects_link</span><span class="sh">"</span><span class="p">,</span> <span class="nc">Time</span><span class="p">())</span>
+
+<span class="c1"># 2. 同一个时间戳上再查一次反向，避免位置和姿态来自不同状态
+</span><span class="n">stamp</span> <span class="o">=</span> <span class="n">Time</span><span class="p">.</span><span class="nf">from_msg</span><span class="p">(</span><span class="n">transform</span><span class="p">.</span><span class="n">header</span><span class="p">.</span><span class="n">stamp</span><span class="p">)</span>
+<span class="n">inverse</span> <span class="o">=</span> <span class="n">self</span><span class="p">.</span><span class="n">tf_buffer</span><span class="p">.</span><span class="nf">lookup_transform</span><span class="p">(</span>
+    <span class="sh">"</span><span class="s">objects_link</span><span class="sh">"</span><span class="p">,</span> <span class="sh">"</span><span class="s">base_footprint</span><span class="sh">"</span><span class="p">,</span> <span class="n">stamp</span><span class="p">)</span>
+
+<span class="c1"># 3. 逆变换作用到物体位姿上，位置和姿态一起变
+</span><span class="n">object_in_gripper</span> <span class="o">=</span> <span class="nf">do_transform_pose</span><span class="p">(</span><span class="nf">scene_pose</span><span class="p">(</span><span class="n">case</span><span class="p">),</span> <span class="n">inverse</span><span class="p">)</span>
+</code></pre></div></div>
+
+<p><code class="language-plaintext highlighter-rouge">lookup_transform(target, source, time)</code> 返回的是“把 <code class="language-plaintext highlighter-rouge">source</code> 坐标系里的点变到 <code class="language-plaintext highlighter-rouge">target</code>”的矩阵。所以：</p>
+
+<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>lookup_transform("base_footprint", "objects_link")  -&gt;  B_T_G
+lookup_transform("objects_link", "base_footprint")  -&gt;  G_T_B
+</code></pre></div></div>
+
+<p>方向写反不会报错，只会给你一个自洽但错误的答案。</p>
+
+<h3 id="时间戳q2-最容易安静出错的地方">时间戳：Q2 最容易安静出错的地方</h3>
+
+<p><code class="language-plaintext highlighter-rouge">robot_state_publisher</code> 收到 <code class="language-plaintext highlighter-rouge">/joint_states</code> 后才会重算 TF。刚发布下一条测例的关节时，TF buffer 里最新的还是<strong>上一条测例</strong>的结果。如果直接 <code class="language-plaintext highlighter-rouge">lookup_transform(..., Time())</code>（取最新），就会把上一条的夹爪位姿配上下一条的物体位姿，算出一个完全自洽、但完全错误的答案。</p>
+
+<p>参考实现给每条测例记一个“首次发布时刻” <code class="language-plaintext highlighter-rouge">first_publish_ns</code>。每次查到 TF 先做下面的检查；不满足就抛给外层重试循环继续等，超过 15 秒才终止。</p>
+
+<div class="language-python highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="n">stamp</span> <span class="o">=</span> <span class="n">Time</span><span class="p">.</span><span class="nf">from_msg</span><span class="p">(</span><span class="n">transform</span><span class="p">.</span><span class="n">header</span><span class="p">.</span><span class="n">stamp</span><span class="p">)</span>
+<span class="k">if</span> <span class="n">stamp</span><span class="p">.</span><span class="n">nanoseconds</span> <span class="o">&lt;</span> <span class="n">self</span><span class="p">.</span><span class="n">first_publish_ns</span><span class="p">:</span>
+    <span class="k">raise</span> <span class="nc">RuntimeError</span><span class="p">(</span><span class="sh">"</span><span class="s">仍在等待当前测例对应的 TF</span><span class="sh">"</span><span class="p">)</span>  <span class="c1"># 外层重试
+</span></code></pre></div></div>
+
+<p>等待必须有上限，否则某条测例的 TF 永远不来就会挂死。参考实现用 15 秒现实时间（<code class="language-plaintext highlighter-rouge">time.monotonic()</code>，不是 ROS 时间），超时直接抛错并带上测例 id。失败要吵，不要静默跳过。</p>
+
+<h2 id="七输出与验证位置对不代表姿态对">七、输出与验证：位置对不代表姿态对</h2>
+
+<p>题目要求每个位姿给出 <code class="language-plaintext highlighter-rouge">xyz</code>、<code class="language-plaintext highlighter-rouge">rpy</code>、<code class="language-plaintext highlighter-rouge">quat_xyzw</code> 三种表示。三种表示是同一个旋转的不同写法，但有两个细节：</p>
+
+<div class="language-python highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="kn">from</span> <span class="n">scipy.spatial.transform</span> <span class="kn">import</span> <span class="n">Rotation</span>
+
+
+<span class="k">def</span> <span class="nf">pose_dict</span><span class="p">(</span><span class="n">position</span><span class="p">,</span> <span class="n">quaternion</span><span class="p">):</span>
+    <span class="n">rot</span> <span class="o">=</span> <span class="n">Rotation</span><span class="p">.</span><span class="nf">from_quat</span><span class="p">([</span>
+        <span class="n">quaternion</span><span class="p">.</span><span class="n">x</span><span class="p">,</span> <span class="n">quaternion</span><span class="p">.</span><span class="n">y</span><span class="p">,</span>
+        <span class="n">quaternion</span><span class="p">.</span><span class="n">z</span><span class="p">,</span> <span class="n">quaternion</span><span class="p">.</span><span class="n">w</span><span class="p">,</span>
+    <span class="p">])</span>
+    <span class="k">return</span> <span class="p">{</span>
+        <span class="sh">"</span><span class="s">xyz</span><span class="sh">"</span><span class="p">:</span> <span class="p">[</span><span class="n">position</span><span class="p">.</span><span class="n">x</span><span class="p">,</span> <span class="n">position</span><span class="p">.</span><span class="n">y</span><span class="p">,</span> <span class="n">position</span><span class="p">.</span><span class="n">z</span><span class="p">],</span>
+        <span class="sh">"</span><span class="s">rpy</span><span class="sh">"</span><span class="p">:</span> <span class="n">rot</span><span class="p">.</span><span class="nf">as_euler</span><span class="p">(</span><span class="sh">"</span><span class="s">xyz</span><span class="sh">"</span><span class="p">).</span><span class="nf">tolist</span><span class="p">(),</span>   <span class="c1"># 固定轴 XYZ
+</span>        <span class="sh">"</span><span class="s">quat_xyzw</span><span class="sh">"</span><span class="p">:</span> <span class="n">rot</span><span class="p">.</span><span class="nf">as_quat</span><span class="p">().</span><span class="nf">tolist</span><span class="p">(),</span>   <span class="c1"># 顺序是 x, y, z, w
+</span>    <span class="p">}</span>
+</code></pre></div></div>
+
+<ol>
+  <li><strong>四元数顺序</strong>：<code class="language-plaintext highlighter-rouge">quat_xyzw</code> 是 scipy 的默认顺序 <code class="language-plaintext highlighter-rouge">[x, y, z, w]</code>，和 ROS 的 <code class="language-plaintext highlighter-rouge">Pose.orientation</code> 字段名一致。如果你从别处拿了 <code class="language-plaintext highlighter-rouge">[w, x, y, z]</code> 的数组直接塞进去，位姿会变成另一回事，而且不一定报错。</li>
+  <li><strong>RPY 约定</strong>：<code class="language-plaintext highlighter-rouge">as_euler("xyz")</code> 是小写，固定轴；大写 <code class="language-plaintext highlighter-rouge">"XYZ"</code> 是内旋欧拉角。数值不同，但描述同一个姿态；拿大写版本去和官方答案比，会“看起来错了”。</li>
+</ol>
+
+<p>这两个坑的共同点是：<strong>姿态错了，位置还是对的</strong>，所以只比对 <code class="language-plaintext highlighter-rouge">xyz</code> 的测试会全部通过。</p>
+
+<p>验证最好分三层，每层抓不同类型的错：</p>
+
+<ul>
+  <li><strong>离线复算</strong>：用上面的 numpy 代码直接算，和归档答案逐字段比，容差 <code class="language-plaintext highlighter-rouge">1e-9</code>；</li>
+  <li><strong>ROS 实测</strong>：在真实的 <code class="language-plaintext highlighter-rouge">robot_state_publisher</code> + tf2 环境里跑，用 <code class="language-plaintext highlighter-rouge">do_transform_pose</code> 算逆变换，和 numpy 结果比；</li>
+  <li><strong>批量重复</strong>：同一套逻辑跑多轮多例，确认没有偶发的不稳定。</li>
+</ul>
+
+<p>这次 Q2 的复算记录里，tf2 自环验证的最大偏差是 <code class="language-plaintext highlighter-rouge">4.44e-16</code>；归档的 10 轮 × 100 例批量测试全部成功，单轮实际耗时 22.22 到 22.41 秒，<code class="language-plaintext highlighter-rouge">maximum_error</code> 是 <code class="language-plaintext highlighter-rouge">1.04e-14</code>。这个误差量级说明：只要链表和方向对，tf2 和 numpy 算出来的东西是同一件事。</p>
+
+<h2 id="八踩坑清单">八、踩坑清单</h2>
+
+<p>按“错得多狠”排序：</p>
+
+<ol>
+  <li><strong>用正变换代替逆变换</strong>：误差 2.5 米。夹爪在前方，正变换会把物体甩到身后。</li>
+  <li><strong>只做位置相减、忽略旋转</strong>：零位误差 0.77 米。只要姿态不是单位阵就必错。</li>
+  <li><strong>时间戳没对齐</strong>：答案自洽但属于上一条测例。不报错，最难查。必须等 <code class="language-plaintext highlighter-rouge">stamp &gt;= first_publish_ns</code>。</li>
+  <li><strong><code class="language-plaintext highlighter-rouge">pitch_joint</code> 混进链里</strong>：它在头部云台上，不在夹爪链上。</li>
+  <li><strong>关节轴符号写错</strong>：<code class="language-plaintext highlighter-rouge">joint2</code>、<code class="language-plaintext highlighter-rouge">joint5</code> 的 axis 是负方向，写错不报错，只是转反。</li>
+  <li><strong>四元数顺序或欧拉角约定搞错</strong>：位置对、姿态错，只比 <code class="language-plaintext highlighter-rouge">xyz</code> 的测试全通过。</li>
+  <li><strong><code class="language-plaintext highlighter-rouge">launch</code> 文件没配 <code class="language-plaintext highlighter-rouge">data_files</code></strong>：节点能编译、<code class="language-plaintext highlighter-rouge">ros2 run</code> 能跑，但 <code class="language-plaintext highlighter-rouge">ros2 launch</code> 找不到 launch 文件。<code class="language-plaintext highlighter-rouge">setup.py</code> 里要装 <code class="language-plaintext highlighter-rouge">launch/*.py</code> 和 <code class="language-plaintext highlighter-rouge">rviz/*.rviz</code>。</li>
+  <li><strong>写文件不是原子的</strong>：第二条测例失败时，第一条的答案已经落盘，输出文件半对半错。参考实现是整批成功后一次性替换（临时文件 + <code class="language-plaintext highlighter-rouge">fsync</code> + <code class="language-plaintext highlighter-rouge">os.replace</code>）。</li>
+</ol>
+
+<h2 id="结语">结语</h2>
+
+<p>Q2 表面上考的是“会不会用 tf2”，实际考的是<strong>能不能把一个几何问题拆成矩阵、再老老实实验证</strong>。</p>
+
+<p>整道题最有价值的一步，不是写出 <code class="language-plaintext highlighter-rouge">lookup_transform</code>，而是先手算一遍零位：拿到 <code class="language-plaintext highlighter-rouge">[1.103715, -0.062685, 0.629136]</code>、发现 <code class="language-plaintext highlighter-rouge">rpy</code> 的第二分量是 <code class="language-plaintext highlighter-rouge">0.000832</code> 而不是 0、想明白这 0.0477° 从哪来。做完这一步，后面无论用 tf2 还是自己连乘，都有了标尺。</p>
+
+<p>记住两件事：</p>
+
+<ul>
+  <li><strong>位置，永远要问“在哪个坐标系下”</strong>。位置不是绝对量；换观察者，读数就变，物体没动。</li>
+  <li><strong>FK 是乘出来的，逆变换不是取负，是把视角换过去</strong>。正着乘是“我知道自己在哪”，逆着乘是“我知道别人看我是什么样”。</li>
+</ul>
+
+<p>TF 树不会骗人，它只会安静地给出你认为你问的那个变换。方向、时间戳、姿态表示，这三处任何一个搞反，答案都自洽得让人放心。</p>
+
+<hr />
+
+<p>参考：
+<a href="https://gitcode.com/2601_96396879/Demo-Preliminary-Round/blob/main/%E7%94%B0%E4%BD%B3%E9%91%AB_%E7%8E%8B%E6%A2%A6%E7%90%AA/docs/q2_tf.md">Q2 题目与阶段记录</a>、
+<a href="https://gitcode.com/2601_96396879/Demo-Preliminary-Round/blob/main/%E7%94%B0%E4%BD%B3%E9%91%AB_%E7%8E%8B%E6%A2%A6%E7%90%AA/docs/code_design/02_Q2_TF%E6%B1%82%E8%A7%A3.md">Q2 TF 求解设计</a>。
+数值与验证记录取自该仓库；本文按队内技术分享的 Q2 结构重写。</p>
+
+    </div>
+
+    
+    <footer class="post-tags">
+      <span>标签:</span>
+      
+      <a href="/posts/?tag=%E6%9C%BA%E5%99%A8%E4%BA%BA">机器人</a>
+      
+      <a href="/posts/?tag=Python">Python</a>
+      
+      <a href="/posts/?tag=%E7%AE%97%E6%B3%95">算法</a>
+      
+    </footer>
+    
+
+    <!-- 上一篇 / 下一篇(Jekyll 内置,按文章顺序) -->
+    <nav class="post-nav">
+      
+      <a class="post-nav-prev" href="/2026/11/13/qwen3-8b-local-deploy/">← 把千问3 8B 请进自己的电脑：Qwen3-8B 本地部署与调参</a>
+      
+      
+    </nav>
+
+    <!-- 留言区(Giscus) -->
+    <!-- =============================================================================
+     Giscus 留言区(基于 GitHub Discussions)
+     配置文档:https://giscus.app
+     说明:repo-id 和 category-id 需要你在 giscus.app 页面生成后填入。
+     ============================================================================= -->
+<section class="post-comments">
+  <h2 class="comments-title">留言</h2>
+  <div id="giscus-container"></div>
+</section>
+
+<script>
+  (function () {
+    // 读取当前博客主题(浅色/深色),让 Giscus 初始主题与之匹配
+    var currentTheme = document.documentElement.getAttribute('data-theme') === 'dark'
+      ? 'dark'
+      : 'light';
+
+    var container = document.getElementById('giscus-container');
+    var script = document.createElement('script');
+    script.src = 'https://giscus.app/client.js';
+    script.setAttribute('data-repo', 'VoVL773/VoVL773.github.io');
+    script.setAttribute('data-repo-id', 'R_kgDOUOAOAA');
+    script.setAttribute('data-category', 'Announcements');
+    script.setAttribute('data-category-id', 'DIC_kwDOUOAOAM4DFTd6');
+    script.setAttribute('data-mapping', 'pathname');
+    script.setAttribute('data-strict', '0');
+    script.setAttribute('data-reactions-enabled', '1');
+    script.setAttribute('data-emit-metadata', '0');
+    script.setAttribute('data-input-position', 'bottom');
+    script.setAttribute('data-theme', currentTheme);
+    script.setAttribute('data-lang', 'zh-CN');
+    script.setAttribute('crossorigin', 'anonymous');
+    script.async = true;
+    container.appendChild(script);
+  })();
+</script>
+
+  </article>
+
+  <!-- 右侧目录(TOC):由下方脚本从 .post-content 内的 h2/h3 自动生成,
+       窄屏(<=1024px)由 CSS 隐藏,不影响移动端阅读。 -->
+  <aside class="toc" aria-label="文章目录">
+    <div class="toc-inner">
+      <div class="toc-title">目录</div>
+      <nav id="toc-nav" class="toc-nav"></nav>
+    </div>
+  </aside>
+</div>
+
+<!-- ===== 文章目录(TOC)交互脚本 =====
+     职责:从 .post-content 抓取 h2/h3 自动生成右侧目录链接,
+     点击平滑跳转、滚动时高亮当前章节。
+     内联在此处而非外链:TOC 逻辑与 TOC 结构强相关,且仅文章页需要。 -->
+<script>
+  (function () {
+    var content = document.querySelector('.post-content');
+    var nav = document.getElementById('toc-nav');
+    var tocAside = document.querySelector('.toc');
+    if (!content || !nav) return;
+
+    // 收集文章正文中的二级、三级标题(kramdown 已自动生成 id)
+    var headings = Array.prototype.slice.call(content.querySelectorAll('h2, h3'));
+
+    // 文章没有标题时,隐藏整个目录侧栏,布局自动回退为单栏
+    if (headings.length === 0) {
+      if (tocAside) tocAside.style.display = 'none';
+      return;
+    }
+
+    // 兜底:为没有 id 的标题补一个,避免点击跳转失效
+    headings.forEach(function (h, i) {
+      if (!h.id) h.id = 'toc-heading-' + i;
+    });
+
+    // 生成目录链接:h2 顶格,h3 缩进
+    var frag = document.createDocumentFragment();
+    headings.forEach(function (h) {
+      var a = document.createElement('a');
+      a.href = '#' + h.id;
+      a.textContent = h.textContent;
+      a.className = 'toc-level-' + h.tagName.toLowerCase().slice(1);
+      a.setAttribute('data-target', h.id);
+      frag.appendChild(a);
+    });
+    nav.appendChild(frag);
+
+    var links = Array.prototype.slice.call(nav.querySelectorAll('a'));
+    var linksById = {};
+    links.forEach(function (a) { linksById[a.getAttribute('data-target')] = a; });
+
+    // 点击:平滑滚动到对应标题,并更新地址栏 hash(不触发跳转)
+    links.forEach(function (a) {
+      a.addEventListener('click', function (e) {
+        e.preventDefault();
+        var target = document.getElementById(a.getAttribute('data-target'));
+        if (!target) return;
+        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        history.replaceState(null, '', '#' + a.getAttribute('data-target'));
+      });
+    });
+
+    // 滚动高亮:找到离视口顶部最近(且已滚过)的标题,用 rAF 节流
+    var OFFSET = 100; // 顶部留白,避免标题贴着视口顶就算"当前"
+    var ticking = false;
+
+    function updateActive() {
+      ticking = false;
+      var scrollY = window.scrollY;
+      var current = null;
+      for (var i = 0; i < headings.length; i++) {
+        if (headings[i].getBoundingClientRect().top + scrollY - OFFSET <= scrollY) {
+          current = headings[i];
+        }
+      }
+      links.forEach(function (l) { l.classList.remove('is-active'); });
+      if (current && linksById[current.id]) {
+        linksById[current.id].classList.add('is-active');
+      }
+    }
+
+    function onScroll() {
+      if (!ticking) {
+        window.requestAnimationFrame(updateActive);
+        ticking = true;
+      }
+    }
+
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll, { passive: true });
+    updateActive();
+  })();
+</script>
+
+<!-- ===== Mermaid 图表(按需加载)=====
+     仅当本文真的有 ```mermaid 代码块时才引入,避免其它文章白白下载 3.5MB 的库。
+     content 在这里是已渲染完的 HTML,所以直接按 class 判断即可。 -->
+
+
+    
+  </main>
+
+  <footer class="site-footer">
+  <div class="site-footer-inner">
+    <div class="footer-col footer-brand">
+      <h3 class="footer-title">VoVL的博客</h3>
+      <p class="footer-subtitle">间接性踌躇满志，持续性记录生活。</p>
+      <div class="footer-social">
+        <a href="https://github.com/VoVL773" target="_blank" rel="noopener" aria-label="GitHub" title="GitHub">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12c0 4.42 2.87 8.17 6.84 9.49.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.6.07-.6 1 .07 1.53 1.03 1.53 1.03.89 1.53 2.34 1.09 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.55-1.11-4.55-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.65 0 0 .84-.27 2.75 1.02A9.56 9.56 0 0112 6.8c.85 0 1.71.11 2.51.34 1.91-1.29 2.75-1.02 2.75-1.02.55 1.38.2 2.4.1 2.65.64.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.69-4.57 4.94.36.31.68.92.68 1.85v2.74c0 .27.18.58.69.48A10.01 10.01 0 0022 12c0-5.52-4.48-10-10-10z"/></svg>
+        </a>
+        
+        <a href="https://space.bilibili.com/3546792683637323" target="_blank" rel="noopener" aria-label="Bilibili" title="Bilibili">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M17.813 4.653h.854c1.51.054 2.769.578 3.773 1.574 1.004.995 1.524 2.249 1.56 3.76v7.36c-.036 1.51-.556 2.769-1.56 3.773s-2.262 1.524-3.773 1.56H5.333c-1.51-.036-2.769-.556-3.773-1.56S.036 18.858 0 17.347v-7.36c.036-1.511.556-2.765 1.56-3.76 1.004-.996 2.262-1.52 3.773-1.574h.774l-1.174-1.12a1.234 1.234 0 0 1-.373-.906c0-.356.124-.658.373-.907l.027-.027c.267-.249.573-.373.92-.373.347 0 .653.124.92.373L9.586 4.44c.071.071.134.142.187.213h4.267a.836.836 0 0 1 .16-.213l2.853-2.747c.267-.249.573-.373.92-.373.347 0 .662.151.929.4.267.249.391.551.391.907 0 .355-.124.657-.373.906zM5.333 7.24c-.746.018-1.373.276-1.88.773-.506.498-.769 1.13-.786 1.894v7.52c.017.764.28 1.395.786 1.893.507.498 1.134.756 1.88.773h13.334c.746-.017 1.373-.275 1.88-.773.506-.498.769-1.129.786-1.893v-7.52c-.017-.765-.28-1.396-.786-1.894-.507-.497-1.134-.755-1.88-.773zM8 11.107c.373 0 .684.124.933.373.25.249.383.569.4.96v1.173c-.017.391-.15.711-.4.96-.249.25-.56.374-.933.374s-.684-.125-.933-.374c-.25-.249-.383-.569-.4-.96V12.44c0-.373.129-.689.386-.947.258-.257.574-.386.947-.386zm8 0c.373 0 .684.124.933.373.25.249.383.569.4.96v1.173c-.017.391-.15.711-.4.96-.249.25-.56.374-.933.374s-.684-.125-.933-.374c-.25-.249-.383-.569-.4-.96V12.44c.017-.391.15-.711.4-.96.249-.249.56-.373.933-.373z"/></svg>
+        </a>
+        
+        <a href="mailto:3152398081@qq.com" aria-label="Email" title="Email">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 5L2 7"/></svg>
+        </a>
+        <a href="/feed.xml" aria-label="RSS" title="RSS">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M6.18 15.64a2.18 2.18 0 0 1 2.18 2.18C8.36 19 7.38 20 6.18 20C5 20 4 19 4 17.82a2.18 2.18 0 0 1 2.18-2.18M4 4.44A15.56 15.56 0 0 1 19.56 20h-2.83A12.73 12.73 0 0 0 4 7.27V4.44m0 5.66a9.9 9.9 0 0 1 9.9 9.9h-2.83A7.07 7.07 0 0 0 4 12.93V10.1z"/></svg>
+        </a>
+      </div>
+    </div>
+
+    <div class="footer-col">
+      <h4 class="footer-heading">快速导航</h4>
+      <ul class="footer-links">
+        <li><a href="/">首页</a></li>
+        <li><a href="/posts/">文章</a></li>
+        <li><a href="/projects/">项目</a></li>
+        <li><a href="/tutorials/">教程</a></li>
+        <li><a href="/about/">关于</a></li>
+      </ul>
+    </div>
+
+    <div class="footer-col">
+      <h4 class="footer-heading">技术栈</h4>
+      <ul class="footer-links footer-tech">
+        <li><img class="tech-icon-img" src="/assets/images/technology/ROS2.png" alt="ROS 2"> ROS 2</li>
+        <li><img class="tech-icon-img" src="/assets/images/technology/Python.png" alt="Python"> Python</li>
+        <li><img class="tech-icon-img" src="/assets/images/technology/Opencv.png" alt="OpenCV"> OpenCV</li>
+        <li><img class="tech-icon-img" src="/assets/images/technology/Yolov8.png" alt="YOLOv8"> YOLOv8</li>
+        <li><img class="tech-icon-img" src="/assets/images/technology/Docker.png" alt="Docker"> Docker</li>
+      </ul>
+    </div>
+
+    <div class="footer-col">
+      <h4 class="footer-heading">友情链接</h4>
+      <ul class="footer-links">
+        <li><a href="https://github.com/VoVL773" target="_blank" rel="noopener">GitHub</a></li>
+        <li><a href="mailto:3152398081@qq.com">邮箱</a></li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="footer-bottom">
+    <p>&copy; 2026 VoVL773. All rights reserved.</p>
+  </div>
+</footer>
+
+
+  <!-- 主题切换按钮的交互逻辑(外链,defer 延迟加载,不影响首屏) -->
+  <script src="/assets/js/theme.js" defer></script>
+  <script src="/assets/js/transitions.js" defer></script>
+  <script src="/assets/js/background-fx.js" defer></script>
+</body>
+</html>

@@ -2,28 +2,58 @@
 <rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
   <channel>
     <title>VoVL的博客</title>
-    <link>http://localhost:4000/</link>
+    <link>https://vovl773.github.io/</link>
     <description>间接性踌躇满志，持续性记录生活。</description>
     <language>zh-CN</language>
-    <lastBuildDate>Thu, 05 Nov 2026 08:52:03 +0800</lastBuildDate>
-    <atom:link href="http://localhost:4000/feed.xml" rel="self" type="application/rss+xml" />
+    <lastBuildDate>Fri, 04 Dec 2026 21:11:17 +0800</lastBuildDate>
+    <atom:link href="https://vovl773.github.io/feed.xml" rel="self" type="application/rss+xml" />
+    
+    <item>
+      <title>从关节角到夹爪位姿：八界杯 Q2 的 TF 坐标变换怎么算</title>
+      <link>https://vovl773.github.io/2026/11/29/bajie-q2-tf/</link>
+      <guid isPermaLink="true">https://vovl773.github.io/2026/11/29/bajie-q2-tf/</guid>
+      <pubDate>Sun, 29 Nov 2026 00:00:00 +0800</pubDate>
+      <description>Q1 讲“怎么动”，Q2 讲“怎么算”。
+</description>
+      <category>机器人</category><category>Python</category><category>算法</category>
+    </item>
+    
+    <item>
+      <title>把千问3 8B 请进自己的电脑：Qwen3-8B 本地部署与调参</title>
+      <link>https://vovl773.github.io/2026/11/13/qwen3-8b-local-deploy/</link>
+      <guid isPermaLink="true">https://vovl773.github.io/2026/11/13/qwen3-8b-local-deploy/</guid>
+      <pubDate>Fri, 13 Nov 2026 00:00:00 +0800</pubDate>
+      <description>想让它读自己电脑里的文档，又不想把文档传到别人的服务器上 —— 本地部署大模型的真实动机，八成不是省钱，而是数据不出门。
+</description>
+      <category>大模型</category><category>人工智能</category>
+    </item>
+    
+    <item>
+      <title>小车不装 ROS 2，也能进 ROS 2：micro-ROS Agent 连接实战</title>
+      <link>https://vovl773.github.io/2026/11/06/micro-ros-agent-car/</link>
+      <guid isPermaLink="true">https://vovl773.github.io/2026/11/06/micro-ros-agent-car/</guid>
+      <pubDate>Fri, 06 Nov 2026 00:00:00 +0800</pubDate>
+      <description>先还原一个很常见的现场：USB 线插好，micro_ros_agent 启动，日志刷得飞快，结果 ros2 node list 一片空白。于是开始怀疑驱动、怀疑波特率、怀疑 ROS 2 装坏了。
+</description>
+      <category>机器人</category>
+    </item>
     
     <item>
       <title>一句话，让节点动起来：大模型如何控制具身智能设备</title>
-      <link>http://localhost:4000/2026/11/04/llm-embodied-node/</link>
-      <guid isPermaLink="true">http://localhost:4000/2026/11/04/llm-embodied-node/</guid>
+      <link>https://vovl773.github.io/2026/11/04/llm-embodied-node/</link>
+      <guid isPermaLink="true">https://vovl773.github.io/2026/11/04/llm-embodied-node/</guid>
       <pubDate>Wed, 04 Nov 2026 00:00:00 +0800</pubDate>
       <description>
   “3 号温室有点干，浇 5 分钟水，浇完告诉我含水率。”
 
 </description>
-      <category>大模型</category><category>具身智能</category><category>MQTT</category><category>物联网</category>
+      <category>人工智能</category><category>物联网</category>
     </item>
     
     <item>
       <title>机器人是怎么读懂 ican 提供的&quot;二维码&quot;的</title>
-      <link>http://localhost:4000/2026/10/13/ican-Opencv/</link>
-      <guid isPermaLink="true">http://localhost:4000/2026/10/13/ican-Opencv/</guid>
+      <link>https://vovl773.github.io/2026/10/13/ican-Opencv/</link>
+      <guid isPermaLink="true">https://vovl773.github.io/2026/10/13/ican-Opencv/</guid>
       <pubDate>Tue, 13 Oct 2026 00:00:00 +0800</pubDate>
       <description>
   本博客只作学习交流，涉及到部分ican比赛的相关内容，如有侵权，立刻删除
@@ -34,28 +64,28 @@
     
     <item>
       <title>从零开始的容器教程</title>
-      <link>http://localhost:4000/2026/10/10/Containers/</link>
-      <guid isPermaLink="true">http://localhost:4000/2026/10/10/Containers/</guid>
+      <link>https://vovl773.github.io/2026/10/10/Containers/</link>
+      <guid isPermaLink="true">https://vovl773.github.io/2026/10/10/Containers/</guid>
       <pubDate>Sat, 10 Oct 2026 00:00:00 +0800</pubDate>
       <description>这篇博客记录我怎么从零搭建三类容器：Ubuntu 22.04 + ROS 2 Humble、YOLOv8 编译环境，以及 Label Studio 标注工具。三者用途完全不同，但搭建套路是一致的——看完你应该也能照着做出自己的容器。
 </description>
-      <category>随笔</category><category>教程</category>
+      <category>随笔</category><category>学习笔记</category>
     </item>
     
     <item>
       <title>ChatGPT 与 Container Tools 插件的配置记录</title>
-      <link>http://localhost:4000/2026/10/08/chatgpt&amp;Containers/</link>
-      <guid isPermaLink="true">http://localhost:4000/2026/10/08/chatgpt&amp;Containers/</guid>
+      <link>https://vovl773.github.io/2026/10/08/chatgpt&amp;Containers/</link>
+      <guid isPermaLink="true">https://vovl773.github.io/2026/10/08/chatgpt&amp;Containers/</guid>
       <pubDate>Thu, 08 Oct 2026 00:00:00 +0800</pubDate>
       <description>这是一篇教程向的记录：怎么在国内把 ChatGPT（以及它自带的 Codex 客户端）配起来，再用 VS Code 的容器插件管理 Docker。
 </description>
-      <category>随笔</category><category>教程</category>
+      <category>随笔</category><category>学习笔记</category>
     </item>
     
     <item>
       <title>那行被删掉的 `pop()`，才是回溯的命根子</title>
-      <link>http://localhost:4000/2026/09/26/recall/</link>
-      <guid isPermaLink="true">http://localhost:4000/2026/09/26/recall/</guid>
+      <link>https://vovl773.github.io/2026/09/26/recall/</link>
+      <guid isPermaLink="true">https://vovl773.github.io/2026/09/26/recall/</guid>
       <pubDate>Sat, 26 Sep 2026 00:00:00 +0800</pubDate>
       <description>
   一道面试高频送命题。这篇文章要做的，是帮你把那种“说不清但能感觉到”的直觉，变成一句能说清楚的话。
@@ -66,8 +96,8 @@
     
     <item>
       <title>《当机器人学会踩球，AI安全却还没学会刹车》</title>
-      <link>http://localhost:4000/2026/09/19/news/</link>
-      <guid isPermaLink="true">http://localhost:4000/2026/09/19/news/</guid>
+      <link>https://vovl773.github.io/2026/09/19/news/</link>
+      <guid isPermaLink="true">https://vovl773.github.io/2026/09/19/news/</guid>
       <pubDate>Sat, 19 Sep 2026 00:00:00 +0800</pubDate>
       <description>9月9日，智元发布了AGILE 2.0。同一天，一位英国AI研究员在X上发了一则措辞严厉的离职声明。两件事看起来不相干，但放在一起看，恰好勾勒出当下AI最真实的处境：能力在狂奔，约束却还在原地。
 </description>
@@ -76,22 +106,22 @@
     
     <item>
       <title>Python笔记</title>
-      <link>http://localhost:4000/2026/09/04/Python-note/</link>
-      <guid isPermaLink="true">http://localhost:4000/2026/09/04/Python-note/</guid>
+      <link>https://vovl773.github.io/2026/09/04/Python-note/</link>
+      <guid isPermaLink="true">https://vovl773.github.io/2026/09/04/Python-note/</guid>
       <pubDate>Fri, 04 Sep 2026 00:00:00 +0800</pubDate>
       <description>这是学习Python后的总结(主要是对练习进行总结)
 </description>
-      <category>Python</category><category>笔记</category>
+      <category>Python</category><category>学习笔记</category>
     </item>
     
     <item>
       <title>欢迎来到我的博客</title>
-      <link>http://localhost:4000/2026/09/01/welcome-to-my-blog/</link>
-      <guid isPermaLink="true">http://localhost:4000/2026/09/01/welcome-to-my-blog/</guid>
+      <link>https://vovl773.github.io/2026/09/01/welcome-to-my-blog/</link>
+      <guid isPermaLink="true">https://vovl773.github.io/2026/09/01/welcome-to-my-blog/</guid>
       <pubDate>Tue, 01 Sep 2026 00:00:00 +0800</pubDate>
       <description>这是这个博客的第一篇文章。
 </description>
-      <category>随笔</category><category>公告</category>
+      <category>随笔</category>
     </item>
     
   </channel>
