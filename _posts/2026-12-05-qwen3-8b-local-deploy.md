@@ -2,7 +2,7 @@
 layout: post
 title: "把千问3.5 4B 请进自己的电脑：Qwen3.5-4B 本地部署与平台接入"
 tags: [大模型, 人工智能]
-cover: "assets/images/2026-12-05/Qwen-3.5.png"
+cover: "assets/images/2026_12_05/Qwen-3.5.png"
 ---
 
 平时使用在线 AI，我们通常只需要打开网页、输入问题。模型运行在服务商的服务器上，电脑主要负责发送消息和显示回答。
