@@ -7,7 +7,6 @@ layout: default
     <div class="hero-bg" style="background-image: var(--hero-bg);"></div>
     <div class="hero-overlay"></div>
     <div class="hero-inner">
-      <img class="hero-avatar" src="{{ '/assets/images/icon&blanner/avatar.png' | relative_url }}" alt="{{ site.title }}">
       <div class="hero-text">
         <h1 class="hero-title">{{ site.title }}</h1>
         {% if site.description %}
@@ -26,16 +25,19 @@ layout: default
         </div>
       </div>
     </div>
+    <button id="banner-toggle" class="banner-toggle" aria-label="切换背景图" title="切换背景图" type="button">
+      <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="m4 18 5-4 3 2 5-6 4 5"/></svg>
+    </button>
   </section>
 
-  <div class="container">
+  <div class="home-sections">
     <!-- ===== 最新文章 ===== -->
     <section class="home-section">
       <div class="section-header">
         <h2 class="section-title">
-          <span class="section-icon">📝</span> 最新文章
+          <svg class="section-icon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M5 3h14v18H5z M9 8h6M9 12h6M9 16h3"/></svg> 最新文章
         </h2>
-        <a class="section-more" href="{{ '/posts/' | relative_url }}">查看更多文章 →</a>
+        <a class="section-more" href="{{ '/posts/' | relative_url }}">全部文章 →</a>
       </div>
 
       <!-- 取最近 4 篇作为特色文章(带封面) -->
@@ -47,9 +49,9 @@ layout: default
           <a class="recent-card-link" href="{{ post.url | relative_url }}" aria-label="阅读文章:{{ post.title }}"></a>
           <div class="recent-cover">
             {% if post.cover %}
-            <img src="{{ post.cover | relative_url }}" alt="{{ post.title }}" onerror="this.src='{{ '/assets/images/demo/default-cover.png' | relative_url }}'">
+            <img loading="lazy" decoding="async" src="{{ post.cover | relative_url }}" alt="{{ post.title }}" onerror="this.onerror=null;this.src='{{ '/assets/images/demo/default-cover.png' | relative_url }}'">
             {% else %}
-            <img src="{{ '/assets/images/demo/default-cover.png' | relative_url }}" alt="{{ post.title }}">
+            <img loading="lazy" decoding="async" src="{{ '/assets/images/demo/default-cover.png' | relative_url }}" alt="{{ post.title }}">
             {% endif %}
           </div>
           <div class="recent-body">
@@ -72,9 +74,9 @@ layout: default
     <section class="home-section">
       <div class="section-header">
         <h2 class="section-title">
-          <span class="section-icon">🚀</span> 精选项目
+          <svg class="section-icon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 5h7l2 3h9v12H3z M3 11h18"/></svg> 精选项目
         </h2>
-        <a class="section-more" href="{{ '/projects/' | relative_url }}">查看全部项目 →</a>
+        <a class="section-more" href="{{ '/projects/' | relative_url }}">全部项目 →</a>
       </div>
       <div class="project-grid">
         {% assign featured_projects = site.projects | sort: 'order' | slice: 0, 4 %}
@@ -83,9 +85,9 @@ layout: default
           <a class="project-card-link" href="{{ proj.url | relative_url }}" aria-label="查看项目:{{ proj.title }}"></a>
           <div class="project-cover">
             {% if proj.cover %}
-            <img src="{{ proj.cover | relative_url }}" alt="{{ proj.title }}" onerror="this.src='{{ '/assets/images/demo/default-cover.png' | relative_url }}'">
+            <img loading="lazy" decoding="async" src="{{ proj.cover | relative_url }}" alt="{{ proj.title }}" onerror="this.onerror=null;this.src='{{ '/assets/images/demo/default-cover.png' | relative_url }}'">
             {% else %}
-            <img src="{{ '/assets/images/demo/default-cover.png' | relative_url }}" alt="{{ proj.title }}">
+            <img loading="lazy" decoding="async" src="{{ '/assets/images/demo/default-cover.png' | relative_url }}" alt="{{ proj.title }}">
             {% endif %}
           </div>
           <div class="project-body">
@@ -103,10 +105,10 @@ layout: default
     </section>
 
     <!-- ===== 文章分类 ===== -->
-    <section class="home-section category-section">
+    <section class="home-section">
       <div class="section-header">
         <h2 class="section-title">
-          <span class="section-icon">📂</span> 文章分类
+          <svg class="section-icon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M9 3 6 21M18 3l-3 18M3 9h18M2 15h18"/></svg> 文章分类
         </h2>
       </div>
       <div class="category-grid">
@@ -115,21 +117,8 @@ layout: default
         {% assign tag_name = tag[0] %}
         {% assign tag_count = tag[1] | size %}
         <a class="category-card" href="{{ '/posts/' | relative_url }}?tag={{ tag_name | url_encode }}">
-          <div class="category-icon">
-            {% case tag_name %}
-            {% when 'Python' %}<img src="{{ '/assets/images/technology/Python.png' | relative_url }}" alt="{{ tag_name }}">
-            {% when '图像处理' or 'OpenCV' %}<img src="{{ '/assets/images/technology/Opencv.png' | relative_url }}" alt="{{ tag_name }}">
-            {% when '算法' or '回溯' %}🧮
-            {% when '随笔' %}✍️
-            {% when '学习笔记' %}📖
-            {% when '人工智能' %}🧠
-            {% when '机器人' %}🤖
-            {% when '物联网' %}📡
-            {% else %}📁
-            {% endcase %}
-          </div>
-          <div class="category-name">{{ tag_name }}</div>
-          <div class="category-count">{{ tag_count }} 篇文章</div>
+          <div class="category-name">{{ tag_name | escape }}</div>
+          <div class="category-count">{{ tag_count }} 篇</div>
         </a>
         {% endfor %}
       </div>

@@ -1,20 +1,20 @@
 <header class="site-header">
   <div class="site-header-inner">
-    <a class="site-title" href="{{ '/' | relative_url }}">{{ site.title }}</a>
+    <a class="site-title" href="{{ '/' | relative_url }}">
+      <img src="{{ '/assets/images/icon&blanner/avatar.png' | relative_url }}" width="36" height="36" alt="">
+      {{ site.title }}
+    </a>
 
-    <nav class="site-nav">
-      <a href="{{ '/' | relative_url }}">首页</a>
-      <a href="{{ '/projects/' | relative_url }}">项目</a>
+    <nav class="site-nav" aria-label="主导航">
+      <a href="{{ '/' | relative_url }}"{% if page.layout == 'home' %} aria-current="page"{% endif %}>首页</a>
+      <a href="{{ '/projects/' | relative_url }}"{% if page.url == '/projects/' or page.layout == 'project' %} aria-current="page"{% endif %}>项目</a>
       <a href="{{ '/tutorials/' | relative_url }}"{% if page.layout == 'tutorial' or page.tutorial_index %} aria-current="page"{% endif %}>教程</a>
-      <a href="{{ '/posts/' | relative_url }}">文章</a>
-      <a href="{{ '/about/' | relative_url }}">关于</a>
+      <a href="{{ '/posts/' | relative_url }}"{% if page.url == '/posts/' or page.layout == 'post' %} aria-current="page"{% endif %}>文章</a>
+      <a href="{{ '/about/' | relative_url }}"{% if page.url == '/about/' %} aria-current="page"{% endif %}>关于</a>
     </nav>
 
-    <!-- 主题切换 + Banner 切换 -->
+    <!-- 主题切换 -->
     <div class="header-actions">
-      <button id="banner-toggle" class="banner-toggle" aria-label="切换 Banner 图片" title="切换 Banner 图片" type="button">
-        <img src="{{ '/assets/images/icons/banner.png' | relative_url }}" alt="切换 Banner">
-      </button>
       <button id="theme-toggle" class="theme-toggle" aria-label="切换主题" type="button">
         <img src="{{ '/assets/images/icons/moon.png' | relative_url }}" alt="切换主题">
       </button>

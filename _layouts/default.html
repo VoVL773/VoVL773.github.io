@@ -42,7 +42,7 @@
   <link rel="stylesheet" href="{{ '/assets/css/tutorials.css' | relative_url }}?v={{ site.time | date: '%s' }}">
   {% endif %}
 </head>
-<body{% if page.layout == 'tutorial' %} class="tutorial-page"{% endif %}>
+<body{% if page.layout == 'home' %} class="home-page"{% elsif page.layout == 'tutorial' %} class="tutorial-page"{% endif %}>
   {% include header.html %}
 
   <main class="site-main">
